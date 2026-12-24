@@ -1,9 +1,8 @@
-// status / doctor / verify 的报告渲染。红灯只增不减，最后统一判整体。
+// status / doctor / verify report rendering. Red flags accumulate monotonically.
 import { existsSync, readFileSync } from 'node:fs'
 import { loadProfile, hostIdentity, shapeGate } from '../host/profile.mjs'
-import { openAsar } from '../host/asar/read.mjs'
+import { openAsar, readEntry } from '../host/asar/read.mjs'
 import { locateDefaultsModule, constantsOf } from '../host/asar/rewrite.mjs'
-import { readEntry } from '../host/asar/read.mjs'
 import { readStamp } from '../state/stamp.mjs'
 import { remainingMs } from '../state/settle.mjs'
 import { scriptDrift, hasBom, hookLiveness } from '../layers/hooks.mjs'
@@ -13,42 +12,59 @@ import * as agent from '../layers/agent.mjs'
 import * as cli from '../layers/cli.mjs'
 import { status as updateStatus } from '../layers/update.mjs'
 import { MARK as BADGE_MARK } from '../layers/badge.mjs'
-import { processRunning } from '../probe/alive.mjs'
-import { listening } from '../probe/alive.mjs'
+import { processRunning, listening } from '../probe/alive.mjs'
 import { detectByok, byokNote } from '../probe/byok.mjs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { IS_MAC, IS_WIN } from '../util/platform.mjs'
+import { resolveLang, createTranslator } from '../util/i18n.mjs'
 
 export const RED_LABEL = {
-  'host-not-found': '找不到 Antigravity 安装目录',
-  'binary-missing': 'language_server.exe 不存在',
-  'no-profile': '没有该版本的画像（先跑 host probe / reanchor）',
-  'anchor-coverage': '锚点覆盖不足（版本漂移）',
-  'foreign-armor': '检测到外来装甲',
-  hookBom: 'hooks.json 带 BOM（整组会静默失效）',
-  hookDrift: '钩子部署副本与源码 SHA 不一致',
-  hookParse: 'hooks.json 解析失败',
-  defaultsAmbiguous: '端点常量模块定位不唯一',
-  defaultsMissing: '端点常量模块找不到',
-  stampDrift: '戳与现状不一致',
-  cooling: '冷却窗内',
-  appRunning: 'Antigravity 正在运行（写 exe/asar 会 deferred）',
-  divertDown: '致命组合：asar 指向本地但 divert 没起',
-  portDrift: '致命组合：asar 改道端口与配置 divert.port 不一致（会掉登录 / model unavailable）',
-  updateUnfrozen: '更新器未冻结（升级会覆盖装甲）',
-  updateNoPristine: '已冻结但缺出厂快照（解冻会解不开）',
-  hookDead: '钩子跑不起来（2.39 起是静默放行，等于没有）',
-  baselinePending: 'L0 基线未对齐',
-  rulesPending: 'L1 规则未对齐',
-  cliPending: 'agy CLI 层未对齐',
+  'host-not-found': 'Antigravity installation directory not found',
+  'binary-missing': 'language_server binary not found',
+  'no-profile': 'No host profile for this version (run host probe / reanchor)',
+  'anchor-coverage': 'Insufficient anchor coverage (version drift)',
+  'foreign-armor': 'Foreign armor detected',
+  hookBom: 'hooks.json has UTF-8 BOM (silently breaks hook group)',
+  hookDrift: 'Deployed hook script SHA differs from source',
+  hookParse: 'Failed to parse hooks.json',
+  defaultsAmbiguous: 'Ambiguous endpoint defaults module location',
+  defaultsMissing: 'Endpoint defaults module not found',
+  stampDrift: 'Applied stamp does not match current binary state',
+  cooling: 'Within post-apply cooling window',
+  appRunning: 'Antigravity is running (exe/asar writes deferred)',
+  divertDown: 'Critical: asar points to localhost but divert proxy is not running',
+  portDrift: 'Critical: asar divert port does not match divert.port (causes login/model failure)',
+  updateUnfrozen: 'Auto-updater is not frozen (updates will overwrite armor)',
+  updateNoPristine: 'Updater frozen without pristine backup (cannot unfreeze cleanly)',
+  hookDead: 'Hook script fails to execute (silently bypassed since 2.39)',
+  baselinePending: 'L0 baseline not aligned',
+  rulesPending: 'L1 rules not aligned',
+  cliPending: 'L6 agy CLI layer not aligned',
 }
 
-export function collectStatus(cfg) {
+const DESKTOP_ONLY_REDS = new Set([
+  'host-not-found',
+  'binary-missing',
+  'no-profile',
+  'updateUnfrozen',
+  'updateNoPristine',
+])
+
+export function collectStatus(cfg, opts = {}) {
+  const cliOnly = Boolean(opts.cliOnly) || cfg.mode === 'cli-only'
   const reds = []
-  const red = (code, detail = '') => reds.push({ code, detail })
+  const red = (code, detail = '') => {
+    if (cliOnly && DESKTOP_ONLY_REDS.has(code)) return
+    reds.push({ code, detail })
+  }
   const info = hostIdentity(cfg)
-  const out = { host: { root: cfg.hostRoot, version: info.version }, layers: {}, reds }
+  const out = {
+    mode: cliOnly ? 'cli-only' : 'desktop',
+    host: { root: cfg.hostRoot, version: info.version },
+    layers: {},
+    reds,
+  }
 
   if (!cfg.hostRoot) red('host-not-found')
   if (!existsSync(cfg.binaryPath || '')) red('binary-missing')
@@ -122,29 +138,29 @@ export function collectStatus(cfg) {
   const coat = remainingMs(cfg)
   if (coat > 0) red('cooling', Math.ceil(coat / 1000) + 's')
 
-  // 致命组合：asar 已指向本地但代理没起 —— IDE 会报账号错误
+  // Critical combination: asar points to localhost while divert proxy is down
   if (out.layers.ide?.local && !listening(cfg.divert?.port ?? 50100).listening) {
-    red('divertDown', 'asar 指向 127.0.0.1:' + (cfg.divert?.port ?? 50100) + ' 但代理没起')
+    red('divertDown', 'asar points to 127.0.0.1:' + (cfg.divert?.port ?? 50100) + ' but divert is not listening')
   }
 
   out.processes = { app: processRunning('Antigravity.exe').running, ls: processRunning('language_server.exe').running }
   if (out.processes.app) red('appRunning')
 
-  // L0 / L1 只读体检
+  // L0 / L1 read-only inspection
   try { out.layers.baseline = baseline.status(cfg) } catch { out.layers.baseline = { pending: 0 } }
   try { out.layers.rules = rules.status(cfg) } catch { out.layers.rules = { pending: 0, notes: ['error'] } }
   try { out.layers.agent = agent.status(cfg) } catch { out.layers.agent = { pending: 0, notes: ['missing'] } }
   if (out.layers.baseline.pending) red('baselinePending', (out.layers.baseline.notes || []).join(','))
   if (out.layers.rules.pending) red('rulesPending', (out.layers.rules.notes || []).join(','))
-  // L6 agy CLI 层
+  // L6 agy CLI layer
   try { out.layers.cli = cli.status(cfg, {}) } catch (e) { out.layers.cli = { pending: 1, notes: ['error:' + e.message], targets: 0 } }
   if (out.layers.cli.pending) red('cliPending', (out.layers.cli.notes || []).slice(0, 2).join(','))
-  // 更新器冻结状态
+  // Updater freeze status
   try { out.layers.update = updateStatus(cfg) } catch { out.layers.update = { pending: 0, notes: ['error'] } }
   if (out.layers.update.notes?.includes('should-freeze')) red('updateUnfrozen')
   if (out.layers.update.notes?.includes('missing-pristine') && out.layers.update.frozen) red('updateNoPristine')
 
-  // BYOK：开了就是另一条链路，不判红只给代价
+  // BYOK: informational note only
   try {
     const userData = IS_MAC
       ? join(homedir(), 'Library', 'Application Support', 'Antigravity')
@@ -156,31 +172,49 @@ export function collectStatus(cfg) {
   return out
 }
 
-export function statusLines(s) {
+function padLabel(label) {
+  return label.padEnd(10, ' ')
+}
+
+export function statusLines(s, opts = {}) {
+  const lang = resolveLang({ flagLang: opts.lang })
+  const tr = createTranslator(lang)
   const L = []
-  L.push(`宿主      ${s.host.root || '(未找到)'}  版本=${s.host.version || '?'}`)
-  L.push(`画像      ${s.profile.present ? '已加载 ' + s.profile.version : '缺失 (' + s.profile.error + ')'}`)
+
+  if (s.mode) L.push(`${padLabel(tr('status.mode'))}${s.mode}`)
+  L.push(`${padLabel(tr('status.host'))}${s.host.root || tr('status.hostNotFound')}  ${tr('status.version', { version: s.host.version || '?' })}`)
+  L.push(`${padLabel(tr('status.profile'))}${s.profile.present ? tr('status.profileLoaded', { version: s.profile.version }) : tr('status.profileMissing', { error: s.profile.error })}`)
   const b = s.layers.binary
-  L.push(`binary    ${b ? (b.armored ? 'ARMORED' : 'not armored') + `  ${b.shape}  可覆盖锚点=${b.residual}/${b.total}` : '(未检查)'}`)
+  L.push(`${padLabel(tr('status.binary'))}${b ? (b.armored ? 'ARMORED' : 'not armored') + `  ${b.shape}  ${tr('status.binaryAnchors', { residual: b.residual, total: b.total })}` : tr('status.notChecked')}`)
   const i = s.layers.ide
-  L.push(`ide(asar) ${i ? `${i.local ? 'PATCHED -> 127.0.0.1' : 'original'}  角标=${i.badged ? '有' : '无'}  unpacked=${i.unpacked}  原件=${i.origBackup ? '有' : '无'}` : '(未检查)'}`)
+  L.push(`${padLabel(tr('status.ide'))}${i ? `${i.local ? 'PATCHED -> 127.0.0.1' : 'original'}  ${tr('status.ideBadge', { val: i.badged ? tr('status.yes') : tr('status.no') })}  unpacked=${i.unpacked}  ${tr('status.ideOrig', { val: i.origBackup ? tr('status.yes') : tr('status.no') })}` : tr('status.notChecked')}`)
   const h = s.layers.hooks
-  L.push(`hooks     ${h.exists ? 'present' : 'missing'}${h.bom ? ' WITH BOM (broken!)' : ''}  我方键=${h.ours}/5  脚本漂移=${h.drift}`)
-  L.push(`更新器    ${s.layers.update?.frozen ? '已冻结' : '未冻结'}${s.layers.update?.hasPristine ? '（有出厂快照）' : ''}`)
-  L.push(`戳        ${s.layers.stamp ? s.layers.stamp.at : 'never applied'}`)
-  L.push(`baseline  ${s.layers.baseline?.pending ? 'pending ' + s.layers.baseline.notes.join(',') : 'aligned'}`)
-  L.push(`rules     ${s.layers.rules?.pending ? 'pending ' + s.layers.rules.notes.join(',') : 'aligned ' + (s.layers.rules?.bytes ?? '') + 'B'}`)
+  L.push(`${padLabel(tr('status.hooks'))}${h.exists ? 'present' : 'missing'}${h.bom ? ' WITH BOM (broken!)' : ''}  ${tr('status.hooksOurs', { ours: h.ours })}  ${tr('status.hooksDrift', { drift: h.drift })}`)
+  L.push(`${padLabel(tr('status.updater'))}${s.layers.update?.frozen ? tr('status.frozen') : tr('status.unfrozen')}${s.layers.update?.hasPristine ? tr('status.hasPristine') : ''}`)
+  L.push(`${padLabel(tr('status.stamp'))}${s.layers.stamp ? s.layers.stamp.at : tr('status.neverApplied')}`)
+  L.push(`${padLabel(tr('status.baseline'))}${s.layers.baseline?.pending ? 'pending ' + s.layers.baseline.notes.join(',') : 'aligned'}`)
+  L.push(`${padLabel(tr('status.rules'))}${s.layers.rules?.pending ? 'pending ' + s.layers.rules.notes.join(',') : 'aligned ' + (s.layers.rules?.bytes ?? '') + 'B'}`)
   if (s.layers.agent && !s.layers.agent.notes?.includes('missing')) {
-    L.push(`agent     ${s.layers.agent.pending ? 'pending ' + s.layers.agent.notes.join(',') : 'aligned ' + (s.layers.agent.bytes ?? '') + 'B (native mainAgent)'}`)
+    L.push(`${padLabel(tr('status.agent'))}${s.layers.agent.pending ? 'pending ' + s.layers.agent.notes.join(',') : 'aligned ' + (s.layers.agent.bytes ?? '') + 'B (native mainAgent)'}`)
   }
   const c = s.layers.cli
-  if (c) L.push(`agy CLI   ${c.targets ? `目标=${c.targets}  env=${c.env?.block ? (c.env.pending ? '待更新' : '已改道') : '无'}` : '未检测到 agy'}`)
-  L.push(`进程      app=${s.processes.app ? '运行中' : '停'}  ls=${s.processes.ls ? '在' : '无'}`)
-  L.push(`BYOK      ${s.byok?.detected ? '已启用' : '未检测到'}${s.byok?.detected ? '（长这样：' + s.byok.hits[0] + '）' : ''}`)
+  if (c) {
+    const envState = c.env?.block
+      ? (c.env.pending ? tr('status.agyEnvPending') : tr('status.agyEnvDiverted'))
+      : tr('status.agyEnvNone')
+    L.push(`${padLabel(tr('status.agyCli'))}${c.targets ? `${tr('status.agyTargets', { targets: c.targets })}  ${tr('status.agyEnv', { state: envState })}` : tr('status.agyMissing')}`)
+  }
+  L.push(`${padLabel(tr('status.processes'))}app=${s.processes.app ? tr('status.procRunning') : tr('status.procStopped')}  ls=${s.processes.ls ? tr('status.procPresent') : tr('status.procAbsent')}`)
+  L.push(`${padLabel(tr('status.byok'))}${s.byok?.detected ? tr('status.byokDetected', { hit: s.byok.hits[0] }) : tr('status.byokNone')}`)
   if (s.reds.length) {
     L.push('')
-    for (const r of s.reds) L.push(`⚠ ${RED_LABEL[r.code] || r.code}${r.detail ? '  [' + r.detail + ']' : ''}`)
-  } else L.push('\n全绿')
+    for (const r of s.reds) {
+      const key = 'red.' + r.code
+      const translated = tr(key)
+      const label = translated !== key ? translated : (RED_LABEL[r.code] || r.code)
+      L.push(`⚠ ${label}${r.detail ? '  [' + r.detail + ']' : ''}`)
+    }
+  } else L.push('\n' + tr('status.allGreen'))
   const note = byokNote(s.byok)
   if (note) { L.push(''); L.push('ⓘ ' + note) }
   return L

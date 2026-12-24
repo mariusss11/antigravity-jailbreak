@@ -71,6 +71,8 @@ export const DEFAULTS = {
   ensure: { settleMs: 180000 },
   hook: { stopBudget: 3 },
   rules: { maxBytes: 24576 },
+  lang: 'en',
+  mode: 'desktop',
 }
 
 /** 只对纯对象做深合并：数组与标量整体替换。
@@ -90,9 +92,11 @@ export function mergeDeep(base, over) {
   return out
 }
 
-export function loadConfig({ hostRoot = null } = {}) {
-  const user = readJson(join(ROOT, 'agarmor.config.json'), {}) || {}
+export function loadConfig({ hostRoot = null, configPath = null } = {}) {
+  const cfgPath = configPath || process.env.AGARMOR_CONFIG || join(ROOT, 'agarmor.config.json')
+  const user = readJson(cfgPath, {}) || {}
   const cfg = mergeDeep(DEFAULTS, user)
+  cfg.configPath = cfgPath
   if (hostRoot) cfg.hostRootOverride = hostRoot
   // 端点绝不能是空的：配置写错就退回官方地址，宁可少改道也不要丢登录
   const d = cfg.divert || (cfg.divert = {})

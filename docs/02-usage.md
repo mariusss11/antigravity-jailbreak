@@ -20,10 +20,23 @@ Uninstall: `node bin/agarmor.mjs uninstall --apply`.
 ## Inspect
 
 ```powershell
-node bin/agarmor.mjs status       # One-line summary per layer
-node bin/agarmor.mjs verify       # Layer-by-layer verification
-node bin/agarmor.mjs doctor       # Environment gate (run before patching binary)
-node bin/agarmor.mjs host probe   # Host shape & anchor coverage
+node bin/agarmor.mjs status [--cli-only] [--lang=en|zh]  # One-line summary per layer
+node bin/agarmor.mjs verify                              # Layer-by-layer verification
+node bin/agarmor.mjs doctor [--cli-only] [--lang=en|zh]  # Environment + config gate
+node bin/agarmor.mjs host probe                          # Host shape & anchor coverage
+```
+
+Use `--cli-only` (or set `mode: "cli-only"` in config) on headless Linux servers running only the `agy` CLI so missing Electron desktop files do not fail `doctor` or `status`.
+Use `--lang=en|zh` (or `AGARMOR_LANG=zh`, or `lang` in `agarmor.config.json`) to switch CLI output language (`--json` output is always language-neutral).
+
+## Configuration
+
+```powershell
+node bin/agarmor.mjs config show [--json]                    # Show effective merged config
+node bin/agarmor.mjs config get divert.port [--json]         # Read a single config key
+node bin/agarmor.mjs config set divert.frame auto            # Dry-run validate a change
+node bin/agarmor.mjs config set divert.frame auto --apply    # Validate and write agarmor.config.json
+node bin/agarmor.mjs config validate [--json]                # Validate config schema
 ```
 
 ## Self-Heal

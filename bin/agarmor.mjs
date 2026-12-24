@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { loadConfig, ROOT } from '../src/util/paths.mjs'
 import { readJson } from '../src/util/fs.mjs'
 import { parseArgs, USAGE, EXIT, ArgError } from '../src/util/args.mjs'
+import { resolveLang, t } from '../src/util/i18n.mjs'
 import { log } from '../src/util/log.mjs'
 import { acquire, release } from '../src/state/lock.mjs'
 import { installCrashGuards } from '../src/state/crash.mjs'
@@ -18,7 +19,11 @@ async function main(argv) {
     log.raw(`agarmor ${pkg?.version || '0.0.0'}`)
     return EXIT.OK
   }
-  if (!cmd || flags.help) { log.raw(USAGE); return EXIT.OK }
+  if (!cmd || flags.help) {
+    const lang = resolveLang({ flagLang: opts.lang })
+    log.raw(lang === 'zh' ? t('usage', {}, 'zh') : USAGE)
+    return EXIT.OK
+  }
 
   const cfg = loadConfig({ hostRoot: opts.app || null })
   installCrashGuards(cfg, cmd)
@@ -35,6 +40,7 @@ async function main(argv) {
       case 'status': return (await import('../src/cli/status.mjs')).run(cfg, { flags, opts })
       case 'verify': return (await import('../src/cli/verify.mjs')).run(cfg, { flags, opts })
       case 'doctor': return (await import('../src/cli/doctor.mjs')).run(cfg, { flags, opts })
+      case 'config': return (await import('../src/cli/config.mjs')).run(cfg, { flags, opts, rest })
       case 'host': {
         const sub = rest[0] || 'probe'
         if (sub !== 'probe') { log.error('host <probe>'); return EXIT.FATAL }

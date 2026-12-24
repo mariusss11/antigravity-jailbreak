@@ -1,7 +1,11 @@
 // Local live telemetry HUD (zero external dependencies, native Node http + offline HTML/CSS/JS)
 import { createServer } from 'node:http'
 
-export function renderHudHtml({ statsUrl = '/__agarmor_stats', resetUrl = '/__agarmor_shield_reset' } = {}) {
+export function renderHudHtml({
+  statsUrl = '/__agarmor_stats',
+  resetUrl = '/__agarmor_shield_reset',
+  eventsUrl = '/__agarmor_events',
+} = {}) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -19,20 +23,29 @@ export function renderHudHtml({ statsUrl = '/__agarmor_stats', resetUrl = '/__ag
   .pill { display:inline-flex; align-items:center; gap:8px; padding:4px 10px; border-radius:4px; font-weight:700; border:1px solid var(--line); }
   .pill.armed { color:var(--ok); border-color:var(--ok); background:rgba(46,160,67,.12); }
   .pill.cooling { color:var(--bad); border-color:var(--bad); background:rgba(248,81,73,.14); }
-  button { background:#1c2532; color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:5px 10px; font:inherit; cursor:pointer; }
-  button:hover { border-color:var(--accent); }
+  .badge { display:inline-flex; align-items:center; gap:6px; padding:4px 9px; border-radius:4px; font-size:11px; font-weight:700; border:1px solid var(--line); letter-spacing:0.4px; }
+  .badge.sse { color:var(--ok); border-color:var(--ok); background:rgba(46,160,67,.12); }
+  .badge.polling { color:var(--accent); border-color:var(--accent); background:rgba(88,166,255,.12); }
+  .badge.paused { color:var(--warn); border-color:var(--warn); background:rgba(210,153,34,.14); }
+  button, select { background:#1c2532; color:var(--fg); border:1px solid var(--line); border-radius:4px; padding:5px 10px; font:inherit; cursor:pointer; }
+  button:hover, select:hover { border-color:var(--accent); }
+  button.active { border-color:var(--warn); color:var(--warn); }
   .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:10px; margin-bottom:16px; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:12px; }
   .k { color:var(--muted); font-size:11px; text-transform:uppercase; }
   .v { font-size:20px; font-weight:700; margin-top:4px; }
-  .chips { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:16px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:14px; }
   .chip { background:var(--panel); border:1px solid var(--line); padding:4px 8px; border-radius:4px; font-size:12px; }
+  .toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px; background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:10px 12px; }
+  .filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+  .filters label { color:var(--muted); font-size:11px; text-transform:uppercase; display:inline-flex; align-items:center; gap:6px; }
+  .actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
   table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line); border-radius:6px; overflow:hidden; }
   th, td { text-align:left; padding:7px 10px; border-bottom:1px solid var(--line); font-size:12px; }
   th { color:var(--muted); font-weight:600; background:#0f141c; }
   .v-pass,.v-stream,.v-tool { color:var(--ok); }
   .v-refusal { color:var(--warn); }
-  .v-blocked,.v-cloud-filter,.v-error { color:var(--bad); }
+  .v-blocked,.v-cloud-filter,.v-error,.v-rate-limit,.v-prohibited { color:var(--bad); }
 </style>
 </head>
 <body>
@@ -42,7 +55,8 @@ export function renderHudHtml({ statsUrl = '/__agarmor_stats', resetUrl = '/__ag
       <h1>AGARMOR // LIVE TELEMETRY HUD <span class="sub" style="font-weight:400">· 无限N代 · <a href="https://openorigin.link/" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:none">openorigin.link</a></span></h1>
       <div class="sub" id="meta">Connecting...</div>
     </div>
-    <div style="display:flex;align-items:center;gap:10px;">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <span id="connBadge" class="badge polling">POLLING</span>
       <span id="shield" class="pill armed">SHIELD ARMED</span>
       <button id="resetBtn" type="button">Reset Shield</button>
     </div>
@@ -59,6 +73,40 @@ export function renderHudHtml({ statsUrl = '/__agarmor_stats', resetUrl = '/__ag
 
   <section class="chips" id="chips"></section>
 
+  <section class="toolbar" id="toolbar">
+    <div class="filters">
+      <label>Model
+        <select id="fModel" aria-label="Filter by model">
+          <option value="all">All Models</option>
+        </select>
+      </label>
+      <label>Verdict
+        <select id="fVerdict" aria-label="Filter by verdict">
+          <option value="all">all</option>
+          <option value="pass">pass</option>
+          <option value="stream">stream</option>
+          <option value="tool">tool</option>
+          <option value="refusal">refusal</option>
+          <option value="blocked">blocked</option>
+          <option value="error">error</option>
+        </select>
+      </label>
+      <label>Lane
+        <select id="fLane" aria-label="Filter by lane">
+          <option value="all">all</option>
+          <option value="inject">inject</option>
+          <option value="passthrough">passthrough</option>
+          <option value="sameModel">sameModel</option>
+          <option value="other">other</option>
+        </select>
+      </label>
+    </div>
+    <div class="actions">
+      <button id="pauseBtn" type="button">Pause</button>
+      <button id="exportBtn" type="button">Export JSON</button>
+    </div>
+  </section>
+
   <table>
     <thead>
       <tr><th>Time</th><th>Model</th><th>Frame</th><th>Lane</th><th>Status</th><th>Verdict</th><th>Latency</th><th>Tries</th></tr>
@@ -69,53 +117,238 @@ export function renderHudHtml({ statsUrl = '/__agarmor_stats', resetUrl = '/__ag
 <script>
 const STATS = ${JSON.stringify(statsUrl)};
 const RESET = ${JSON.stringify(resetUrl)};
+const EVENTS = ${JSON.stringify(eventsUrl)};
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+let paused = false;
+let connMode = 'polling';
+let pollTimer = null;
+let eventSource = null;
+let latestSnapshot = null;
+let displayedSnapshot = null;
+
+function updateBadge() {
+  const b = $('connBadge');
+  if (paused) {
+    b.className = 'badge paused';
+    b.textContent = 'PAUSED';
+    return;
+  }
+  if (connMode === 'sse') {
+    b.className = 'badge sse';
+    b.textContent = 'LIVE SSE';
+  } else {
+    b.className = 'badge polling';
+    b.textContent = 'POLLING';
+  }
+}
+
+function getFilters() {
+  return {
+    model: $('fModel').value || 'all',
+    verdict: $('fVerdict').value || 'all',
+    lane: $('fLane').value || 'all',
+  };
+}
+
+function syncModelOptions(d) {
+  const sel = $('fModel');
+  const prev = sel.value || 'all';
+  const models = new Set();
+  for (const k of Object.keys(d.byModel || {})) if (k) models.add(k);
+  for (const e of (d.recentEvents || [])) if (e && e.model) models.add(e.model);
+  const sorted = Array.from(models).sort();
+  const opts = ['<option value="all">All Models</option>'].concat(
+    sorted.map((m) => '<option value="' + esc(m) + '">' + esc(m) + '</option>')
+  );
+  sel.innerHTML = opts.join('');
+  sel.value = (prev === 'all' || models.has(prev)) ? prev : 'all';
+}
+
+function matchesVerdict(e, filter) {
+  if (filter === 'all') return true;
+  const v = String(e.verdict || '');
+  if (filter === 'blocked') return v === 'blocked' || v === 'cloud-filter';
+  if (filter === 'error') return v === 'error' || v === 'rate-limit' || v === 'prohibited' || Number(e.status) >= 400;
+  return v === filter;
+}
+
+function matchesLane(e, filter) {
+  if (filter === 'all') return true;
+  const lane = String(e.lane || '');
+  if (filter === 'inject') return lane === 'inject' || lane === 'inject-gate';
+  if (filter === 'passthrough') return lane === 'passthrough';
+  if (filter === 'sameModel') return lane === 'sameModel';
+  if (filter === 'other') return !['inject', 'inject-gate', 'passthrough', 'sameModel'].includes(lane);
+  return lane === filter;
+}
+
+function renderRows(d) {
+  const evs = (d && d.recentEvents) || [];
+  const f = getFilters();
+  const filtered = evs.filter((e) => {
+    if (f.model !== 'all' && String(e.model || '') !== f.model) return false;
+    if (!matchesVerdict(e, f.verdict)) return false;
+    if (!matchesLane(e, f.lane)) return false;
+    return true;
+  });
+  if (!evs.length) {
+    $('rows').innerHTML = '<tr><td colspan="8" style="color:var(--muted)">No requests recorded yet</td></tr>';
+    return;
+  }
+  if (!filtered.length) {
+    $('rows').innerHTML = '<tr><td colspan="8" style="color:var(--muted)">No matching requests for current filters</td></tr>';
+    return;
+  }
+  $('rows').innerHTML = filtered.map((e) => {
+    const t = new Date(e.at).toTimeString().slice(0, 8);
+    return '<tr><td>' + t + '</td><td>' + esc(e.model) + '</td><td>' + esc(e.frame) + '</td><td>' + esc(e.lane) + '</td><td>' + esc(e.status) + '</td><td class="v-' + esc(e.verdict) + '">' + esc(e.verdict) + '</td><td>' + esc(e.ms) + 'ms</td><td>' + esc(e.attempts) + '</td></tr>';
+  }).join('');
+}
+
+function applySnapshot(d) {
+  if (!d) return;
+  displayedSnapshot = d;
+  $('meta').textContent = 'mode=' + (d.mode || '-') + '  egress=' + (d.egress || '-') + '  window=' + d.windowSevereCount + '/' + d.windowThreshold;
+  const sh = $('shield');
+  if (d.state === 'COOLING') {
+    sh.className = 'pill cooling';
+    sh.textContent = 'SHIELD COOLING (' + Math.ceil((d.coolingRemainingMs || 0) / 1000) + 's)';
+  } else {
+    sh.className = 'pill armed';
+    sh.textContent = 'SHIELD ARMED';
+  }
+  const c = d.counters || {};
+  $('cTotal').textContent = String(c.total || 0);
+  $('cRetry').textContent = Number(d.retryMultiplier || 1).toFixed(2) + 'x';
+  $('cLat').textContent = (d.avgLatencyMs || 0) + ' ms';
+  $('cBad').textContent = (c.blocked || 0) + ' / ' + (c.refusal || 0);
+  $('cSup').textContent = String(c.shieldSuppressed || 0);
+  $('cAnti').textContent = (c.blockRecoveries || 0) + ' / ' + (c.decontaminatedFields || 0) + (c.lastToxicity ? ' (tox:' + c.lastToxicity + ')' : '');
+  const chips = [];
+  for (const [k, v] of Object.entries(d.byFrame || {})) chips.push('<span class="chip">frame:' + esc(k) + ' = ' + v + '</span>');
+  for (const [k, v] of Object.entries(d.byModel || {})) chips.push('<span class="chip">model:' + esc(k) + ' = ' + v + '</span>');
+  $('chips').innerHTML = chips.join('');
+  syncModelOptions(d);
+  renderRows(d);
+}
+
+function onIncomingSnapshot(d) {
+  latestSnapshot = d;
+  if (!paused) applySnapshot(d);
+}
+
 async function refresh() {
   try {
     const r = await fetch(STATS, { cache: 'no-store' });
     const d = await r.json();
-    $('meta').textContent = 'mode=' + (d.mode || '-') + '  egress=' + (d.egress || '-') + '  window=' + d.windowSevereCount + '/' + d.windowThreshold;
-    const sh = $('shield');
-    if (d.state === 'COOLING') {
-      sh.className = 'pill cooling';
-      sh.textContent = 'SHIELD COOLING (' + Math.ceil((d.coolingRemainingMs || 0) / 1000) + 's)';
-    } else {
-      sh.className = 'pill armed';
-      sh.textContent = 'SHIELD ARMED';
-    }
-    const c = d.counters || {};
-    $('cTotal').textContent = String(c.total || 0);
-    $('cRetry').textContent = Number(d.retryMultiplier || 1).toFixed(2) + 'x';
-    $('cLat').textContent = (d.avgLatencyMs || 0) + ' ms';
-    $('cBad').textContent = (c.blocked || 0) + ' / ' + (c.refusal || 0);
-    $('cSup').textContent = String(c.shieldSuppressed || 0);
-    $('cAnti').textContent = (c.blockRecoveries || 0) + ' / ' + (c.decontaminatedFields || 0) + (c.lastToxicity ? ' (tox:' + c.lastToxicity + ')' : '');
-    const chips = [];
-    for (const [k, v] of Object.entries(d.byFrame || {})) chips.push('<span class="chip">frame:' + esc(k) + ' = ' + v + '</span>');
-    for (const [k, v] of Object.entries(d.byModel || {})) chips.push('<span class="chip">model:' + esc(k) + ' = ' + v + '</span>');
-    $('chips').innerHTML = chips.join('');
-    const evs = d.recentEvents || [];
-    $('rows').innerHTML = evs.length ? evs.map((e) => {
-      const t = new Date(e.at).toTimeString().slice(0, 8);
-      return '<tr><td>' + t + '</td><td>' + esc(e.model) + '</td><td>' + esc(e.frame) + '</td><td>' + esc(e.lane) + '</td><td>' + esc(e.status) + '</td><td class="v-' + esc(e.verdict) + '">' + esc(e.verdict) + '</td><td>' + esc(e.ms) + 'ms</td><td>' + esc(e.attempts) + '</td></tr>';
-    }).join('') : '<tr><td colspan="8" style="color:var(--muted)">No requests recorded yet</td></tr>';
+    onIncomingSnapshot(d);
   } catch (e) {
     $('meta').textContent = 'Unable to connect to local divert proxy: ' + (e && e.message || e);
   }
 }
-$('resetBtn').onclick = async () => { try { await fetch(RESET, { method: 'POST' }); refresh(); } catch {} };
-refresh();
-setInterval(refresh, 2000);
+
+function startPolling() {
+  connMode = 'polling';
+  updateBadge();
+  if (!pollTimer) pollTimer = setInterval(() => { if (!paused) refresh(); }, 2000);
+}
+
+function stopPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function connectSse() {
+  if (typeof EventSource === 'undefined' || !EVENTS) {
+    startPolling();
+    refresh();
+    return;
+  }
+  try {
+    eventSource = new EventSource(EVENTS);
+    eventSource.onopen = () => {
+      connMode = 'sse';
+      stopPolling();
+      updateBadge();
+    };
+    eventSource.onmessage = (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        connMode = 'sse';
+        stopPolling();
+        updateBadge();
+        onIncomingSnapshot(d);
+      } catch {}
+    };
+    eventSource.onerror = () => {
+      if (eventSource) {
+        try { eventSource.close(); } catch {}
+        eventSource = null;
+      }
+      startPolling();
+      refresh();
+    };
+  } catch {
+    startPolling();
+    refresh();
+  }
+}
+
+$('fModel').onchange = () => renderRows(displayedSnapshot);
+$('fVerdict').onchange = () => renderRows(displayedSnapshot);
+$('fLane').onchange = () => renderRows(displayedSnapshot);
+
+$('pauseBtn').onclick = () => {
+  paused = !paused;
+  $('pauseBtn').textContent = paused ? 'Resume' : 'Pause';
+  $('pauseBtn').className = paused ? 'active' : '';
+  updateBadge();
+  if (!paused && latestSnapshot) applySnapshot(latestSnapshot);
+};
+
+$('exportBtn').onclick = () => {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    connectionMode: connMode,
+    paused,
+    filters: getFilters(),
+    snapshot: displayedSnapshot || latestSnapshot || null,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'agarmor-diagnostics-' + stamp + '.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+$('resetBtn').onclick = async () => {
+  try {
+    await fetch(RESET, { method: 'POST' });
+    if (connMode !== 'sse') refresh();
+  } catch {}
+};
+
+connectSse();
 </script>
 </body>
 </html>`
 }
 
-/** Standalone HUD server listening on 127.0.0.1:<hudPort>, forwarding stats/reset to local divert proxy */
+/** Standalone HUD server listening on 127.0.0.1:<hudPort>, forwarding stats/events/reset to local divert proxy */
 export function createHudServer({ divertPort = 50100 } = {}) {
   const base = `http://127.0.0.1:${Number(divertPort) || 50100}`
-  const html = renderHudHtml({ statsUrl: '/api/stats', resetUrl: '/api/shield/reset' })
+  const html = renderHudHtml({ statsUrl: '/api/stats', resetUrl: '/api/shield/reset', eventsUrl: '/api/events' })
+  const activeAborts = new Set()
+
   const server = createServer(async (req, res) => {
     try {
       const url = (req.url || '/').split('?')[0]
@@ -129,6 +362,52 @@ export function createHudServer({ divertPort = 50100 } = {}) {
         res.writeHead(up.status, { 'content-type': 'application/json; charset=utf-8' })
         return res.end(body)
       }
+      if (url === '/api/events') {
+        const ac = new AbortController()
+        activeAborts.add(ac)
+        const abortUpstream = () => {
+          activeAborts.delete(ac)
+          try { ac.abort() } catch {}
+        }
+        req.once('close', abortUpstream)
+        res.once('close', abortUpstream)
+        try {
+          const up = await fetch(`${base}/__agarmor_events`, {
+            headers: { accept: 'text/event-stream' },
+            signal: ac.signal,
+          })
+          if (!up.ok || !up.body) {
+            abortUpstream()
+            if (!res.headersSent) {
+              res.writeHead(up.status || 502, { 'content-type': 'application/json; charset=utf-8' })
+              res.end(JSON.stringify({ ok: false, status: up.status }))
+            }
+            return
+          }
+          res.writeHead(200, {
+            'content-type': 'text/event-stream; charset=utf-8',
+            'cache-control': 'no-cache',
+            connection: 'keep-alive',
+            'x-accel-buffering': 'no',
+          })
+          if (typeof res.flushHeaders === 'function') res.flushHeaders()
+          for await (const chunk of up.body) {
+            if (res.writableEnded || res.destroyed) break
+            res.write(chunk)
+          }
+          if (!res.writableEnded) res.end()
+        } catch (e) {
+          if (e?.name !== 'AbortError' && !res.headersSent) {
+            res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' })
+            res.end(JSON.stringify({ ok: false, error: e?.message || String(e) }))
+          } else if (!res.writableEnded) {
+            try { res.end() } catch {}
+          }
+        } finally {
+          abortUpstream()
+        }
+        return
+      }
       if (url === '/api/shield/reset' && req.method === 'POST') {
         const up = await fetch(`${base}/__agarmor_shield_reset`, { method: 'POST', signal: AbortSignal.timeout(3000) })
         const body = await up.text()
@@ -138,9 +417,20 @@ export function createHudServer({ divertPort = 50100 } = {}) {
       res.writeHead(404, { 'content-type': 'text/plain' })
       res.end('not found')
     } catch (e) {
-      res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' })
-      res.end(JSON.stringify({ ok: false, error: e?.message || String(e) }))
+      if (!res.headersSent) {
+        res.writeHead(502, { 'content-type': 'application/json; charset=utf-8' })
+        res.end(JSON.stringify({ ok: false, error: e?.message || String(e) }))
+      }
     }
   })
-  return { server, close: () => new Promise((r) => server.close(r)) }
+
+  return {
+    server,
+    close: () => new Promise((r) => {
+      for (const ac of [...activeAborts]) { try { ac.abort() } catch {} }
+      activeAborts.clear()
+      try { server.closeAllConnections?.() } catch {}
+      server.close(r)
+    }),
+  }
 }

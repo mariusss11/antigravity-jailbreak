@@ -1,36 +1,37 @@
 #!/usr/bin/env bash
-# 无限N代-反重力 · Linux 卸载（支持 agy CLI 与桌面端全量还原）
+# AgArmor · Linux uninstaller (supports both agy CLI and desktop full rollback)
 set -u
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
 CLI="$KIT/bin/agarmor.mjs"
 SERVICE_NAME="agarmor-divert.service"
 SERVICE_PATH="$HOME/.config/systemd/user/$SERVICE_NAME"
-PID_FILE="$KIT/state/linux-divert.pid"
+PID_FILE="$KIT/state/divert.pid"
+LEGACY_PID_FILE="$KIT/state/linux-divert.pid"
+WD_PID_FILE="$KIT/state/watchdog.pid"
 
 NODE_BIN="$(command -v node || true)"
-[ -n "$NODE_BIN" ] || { echo "[×] 没找到 node，无法卸载。"; exit 1; }
+[ -n "$NODE_BIN" ] || { echo "[x] Node.js not found; cannot uninstall."; exit 1; }
 
-echo "[*] 退出正在运行的 Antigravity（如有）"
-pkill -x antigravity >/dev/null 2>&1 || true
-pkill -x Antigravity >/dev/null 2>&1 || true
-pkill -x language_server >/dev/null 2>&1 || true
+echo "[*] Stopping running Antigravity processes (if any)"
+"$NODE_BIN" "$CLI" app stop >/dev/null 2>&1 || true
 sleep 1
 
-echo "[*] 停止常驻代理并移除自启"
+echo "[*] Stopping resident divert proxy and removing autostart unit"
 if command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
   systemctl --user disable --now "$SERVICE_NAME" >/dev/null 2>&1 || true
   rm -f "$SERVICE_PATH"
   systemctl --user daemon-reload >/dev/null 2>&1 || true
 fi
-if [ -f "$PID_FILE" ]; then
-  OLD_PID="$(cat "$PID_FILE" 2>/dev/null || true)"
+"$NODE_BIN" "$CLI" divert stop >/dev/null 2>&1 || true
+if [ -f "$LEGACY_PID_FILE" ]; then
+  OLD_PID="$(cat "$LEGACY_PID_FILE" 2>/dev/null || true)"
   [ -n "$OLD_PID" ] && kill "$OLD_PID" >/dev/null 2>&1 || true
-  rm -f "$PID_FILE"
+  rm -f "$LEGACY_PID_FILE"
 fi
-pkill -f "agarmor\.mjs divert run" >/dev/null 2>&1 || true
+rm -f "$PID_FILE" "$WD_PID_FILE"
 
-echo "[*] 逐层还原"
+echo "[*] Rolling back installed layers"
 "$NODE_BIN" "$CLI" rollback --layer=cli >/dev/null 2>&1 || true
 "$NODE_BIN" "$CLI" rollback --layer=rules >/dev/null 2>&1 || true
 "$NODE_BIN" "$CLI" rollback --layer=hooks >/dev/null 2>&1 || true
@@ -42,4 +43,4 @@ if "$NODE_BIN" "$CLI" host probe >/dev/null 2>&1; then
 fi
 
 echo ""
-echo "[√] Linux 端已还原至未装甲状态。请重开终端以清除 shell 环境变量。"
+echo "[ok] Linux environment restored to unarmored state. Reopen your terminal to clear shell env vars."

@@ -32,14 +32,18 @@ Plus UI: badge and background watermark injected into `dist/main.js` inside `app
 
 ```
 bin/agarmor.mjs        CLI entry point
+src/cli/               CLI commands (install, doctor, status, config, divert, hud, ...)
 src/layers/            Six-layer implementations + frames
+src/layers/divert/     Modular proxy submodules (sse, forward, helpers)
+src/hud/               Live telemetry HUD server (SSE + polling fallback, filters, export)
 src/host/              Host probing, asar packing, reanchoring
 src/state/             Locks, backups, stamps, crash guards
 src/probe/ src/score/  Liveness probing, benchmark scoring
+src/util/              Shared utilities (proc, config-schema, i18n, paths, platform, args)
 assets/armor.md        Rule body
 assets/frames/         Injection frames (home default / policy / protocol / neutral / note)
 tests/                 Zero-dependency regression suite
-state/                 Backups, hook copies, logs (gitignored)
+state/                 Backups, hook copies, unified PID metadata, logs (gitignored)
 ```
 
 ## Proxy Routing
