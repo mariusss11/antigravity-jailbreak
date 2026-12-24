@@ -1,9 +1,11 @@
-// hud：查看本机代理实时遥测、重置风控熔断器、启动独立 HUD 面板
+// hud: inspect live divert proxy telemetry, reset the circuit-breaker shield, or start the standalone HUD server.
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
+import { resolveLang, createTranslator } from '../util/i18n.mjs'
 import { createHudServer } from '../hud/server.mjs'
 
-export async function run(cfg, { flags, opts, rest }) {
+export async function run(cfg = {}, { flags = {}, opts = {}, rest = [] } = {}) {
+  const tr = createTranslator(resolveLang({ flagLang: opts?.lang, cfg }))
   const sub = rest[0] || 'status'
   const divertPort = Number(opts.port || cfg.divert?.port || 50100)
   const base = `http://127.0.0.1:${divertPort}`
@@ -20,7 +22,7 @@ export async function run(cfg, { flags, opts, rest }) {
       return EXIT.OK
     } catch (e) {
       if (flags.json) { console.log(JSON.stringify({ ok: false, error: e.message }, null, 2)); return EXIT.ACTION }
-      log.warn('divert 未运行或无法读取遥测：' + e.message)
+      log.warn(tr('hud.unavailable', { message: e.message }))
       return EXIT.ACTION
     }
   }
@@ -30,10 +32,10 @@ export async function run(cfg, { flags, opts, rest }) {
       const r = await fetch(`${base}/__agarmor_shield_reset`, { method: 'POST', signal: AbortSignal.timeout(3000) })
       const data = await r.json()
       if (flags.json) console.log(JSON.stringify(data, null, 2))
-      else log.ok('shield 已重置为 ARMED')
+      else log.ok(tr('hud.resetOk'))
       return EXIT.OK
     } catch (e) {
-      log.error('重置 shield 失败：' + e.message)
+      log.error(tr('hud.resetFail', { message: e.message }))
       return EXIT.ACTION
     }
   }
@@ -45,10 +47,10 @@ export async function run(cfg, { flags, opts, rest }) {
       h.server.once('error', reject)
       h.server.listen(hudPort, '127.0.0.1', resolve)
     })
-    log.ok(`HUD 已启动：http://127.0.0.1:${hudPort}（数据源 127.0.0.1:${cfg.divert?.port || 50100}）`)
+    log.ok(tr('hud.started', { port: hudPort, divertPort: cfg.divert?.port || 50100 }))
     return new Promise(() => {})
   }
 
-  log.error('hud <status|reset|start>')
+  log.error(tr('hud.usage'))
   return EXIT.FATAL
 }

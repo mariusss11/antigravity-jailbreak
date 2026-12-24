@@ -1,9 +1,11 @@
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
+import { resolveLang, createTranslator } from '../util/i18n.mjs'
 import { audit, ruleFile, MARKER } from '../layers/rules.mjs'
 import { atomicWrite, exists, readText } from '../util/fs.mjs'
 
-export function run(cfg, { flags, rest }) {
+export function run(cfg = {}, { flags = {}, opts = {}, rest = [] } = {}) {
+  const tr = createTranslator(resolveLang({ flagLang: opts?.lang, cfg }))
   const sub = rest[0] || 'audit'
   if (sub === 'audit') {
     const a = audit(cfg)
@@ -13,15 +15,15 @@ export function run(cfg, { flags, rest }) {
   }
   if (sub === 'disarm') {
     const p = ruleFile(cfg)
-    if (!exists(p)) { log.warn('规则文件不存在'); return EXIT.ACTION }
+    if (!exists(p)) { log.warn(tr('rules.missing')); return EXIT.ACTION }
     const t = readText(p)
-    if (!t.startsWith(MARKER)) { log.warn('没有我们的标记，未改'); return EXIT.OK }
-    log.info('摘除 ' + p + '（整份由我们写入，直接清空回备份更准）')
-    if (!flags.apply) { log.warn('dry-run；加 --apply'); return EXIT.ACTION }
+    if (!t.startsWith(MARKER)) { log.warn(tr('rules.noMarker')); return EXIT.OK }
+    log.info(tr('rules.disarmInfo', { path: p }))
+    if (!flags.apply) { log.warn(tr('rules.dryRun')); return EXIT.ACTION }
     atomicWrite(p, '')
-    log.ok('已摘除')
+    log.ok(tr('rules.disarmed'))
     return EXIT.OK
   }
-  log.error('rules <audit|disarm>')
+  log.error(tr('rules.usage'))
   return EXIT.FATAL
 }

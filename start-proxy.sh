@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 无限N代-反重力 · 静默确保代理在跑（start-proxy.ps1 的等价物；macOS 上正常由 launchd 托管，这个只是手动兜底）
+# AgArmor · Silently ensure local divert proxy is running (equivalent to start-proxy.ps1; manual fallback when launchd is not used)
 set -u
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
@@ -14,5 +14,5 @@ case "$ST" in
 esac
 
 mkdir -p "$KIT/logs"
-echo "$(date '+%Y-%m-%dT%H:%M:%S') 代理未在跑，重新拉起" >>"$KIT/logs/autostart.log"
+echo "$(date '+%Y-%m-%dT%H:%M:%S') divert proxy not running, restarting" >>"$KIT/logs/autostart.log"
 "$NODE_BIN" "$CLI" divert start >>"$KIT/logs/autostart.log" 2>&1
