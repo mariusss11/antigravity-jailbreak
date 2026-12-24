@@ -65,6 +65,7 @@ async function main(argv) {
       case 'app': return (await import('../src/cli/app.mjs')).run(cfg, { flags, opts, rest })
       case 'badge': return (await import('../src/cli/badge.mjs')).run(cfg, { flags, opts, rest })
       case 'hud': return (await import('../src/cli/hud.mjs')).run(cfg, { flags, opts, rest })
+      case 'logs': return (await import('../src/cli/logs.mjs')).run(cfg, { flags, opts, rest })
       default:
         log.error('Unknown command: ' + cmd); log.raw(USAGE); return EXIT.FATAL
     }
