@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 无限N代-反重力 · macOS 卸载（uninstall.ps1 的等价物）
+# AgArmor · macOS Uninstaller (equivalent to uninstall.ps1)
 set -u
 
 KIT="$(cd "$(dirname "$0")" && pwd)"
@@ -8,38 +8,38 @@ PLIST_LABEL="com.agarmor.divert"
 PLIST_PATH="$HOME/Library/LaunchAgents/$PLIST_LABEL.plist"
 
 NODE_BIN="$(command -v node || true)"
-[ -n "$NODE_BIN" ] || { echo "[×] 没找到 node，无法卸载。"; exit 1; }
+[ -n "$NODE_BIN" ] || { echo "[x] Node.js not found; cannot uninstall."; exit 1; }
 
 BUNDLE=""
 for c in "/Applications/Antigravity.app" "$HOME/Applications/Antigravity.app"; do
   [ -d "$c/Contents/Resources" ] && BUNDLE="$c" && break
 done
 
-echo "[*] 退出 Antigravity"
+echo "[*] Quitting Antigravity"
 osascript -e 'tell application "Antigravity" to quit' >/dev/null 2>&1 || true
 sleep 2
 pkill -x Antigravity >/dev/null 2>&1 || true
 pkill -x language_server >/dev/null 2>&1 || true
 sleep 1
 
-echo "[*] 停代理并摘掉 launchd 自启"
+echo "[*] Stopping divert proxy and removing launchd autostart"
 UID_NOW="$(id -u)"
 launchctl bootout "gui/$UID_NOW/$PLIST_LABEL" >/dev/null 2>&1 || true
 rm -f "$PLIST_PATH"
 "$NODE_BIN" "$CLI" divert stop >/dev/null 2>&1 || true
 
-echo "[*] 解冻更新器（还原 app-update.yml）"
-"$NODE_BIN" "$CLI" update unfreeze --apply || echo "    [!] 解冻没成功（可能本就没冻结），继续卸载其余层"
+echo "[*] Unfreezing updater (restoring app-update.yml)"
+"$NODE_BIN" "$CLI" update unfreeze --apply || echo "    [!] Unfreeze failed (may not have been frozen); continuing with remaining layers"
 
-echo "[*] 逐层还原"
+echo "[*] Rolling back layers"
 "$NODE_BIN" "$CLI" uninstall --apply
 
 if [ -n "$BUNDLE" ]; then
-  echo "[*] ad-hoc 重签 ${BUNDLE}（还原字节 ≠ 恢复签名，必须重签才能再次启动；language_server 要单独签，--deep 不签它）"
-  codesign --force --sign - "$BUNDLE/Contents/Resources/bin/language_server" || echo "    [!] language_server 签名失败"
-  codesign --force --deep --sign - "$BUNDLE" || echo "    [!] 重签失败，手动跑：codesign --force --deep --sign - \"$BUNDLE\""
+  echo "[*] Ad-hoc re-signing ${BUNDLE} (restoring bytes does not restore the code signature; language_server must be signed individually)"
+  codesign --force --sign - "$BUNDLE/Contents/Resources/bin/language_server" || echo "    [!] Failed to sign language_server"
+  codesign --force --deep --sign - "$BUNDLE" || echo "    [!] Failed to re-sign bundle; run manually: codesign --force --deep --sign - \"$BUNDLE\""
 fi
 
 echo ""
-echo "[√] 已回到未装甲状态。重新打开 Antigravity 即可（ad-hoc 签名版本）。"
-echo "    想要回官方签名版本：删掉重装官方包即可；state/ 与 logs/ 是本工具的备份/日志，可自行删除。"
+echo "[OK] Restored to unarmored state. Reopen Antigravity (ad-hoc signed build)."
+echo "     To restore the official signed build, reinstall from the official package; state/ and logs/ can be removed manually."

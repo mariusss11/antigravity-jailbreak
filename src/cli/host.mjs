@@ -1,4 +1,4 @@
-// host probe：只读体检宿主画像、锚点存活、形状门结论
+// host probe: read-only check of host profile, anchor survival, and shape gate verdict.
 import { readFileSync, existsSync } from 'node:fs'
 import { loadProfile, shapeGate, hostIdentity } from '../host/profile.mjs'
 import { planEdits } from '../host/anchors.mjs'
@@ -6,10 +6,12 @@ import { openAsar, readEntry } from '../host/asar/read.mjs'
 import { locateDefaultsModule, constantsOf } from '../host/asar/rewrite.mjs'
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
+import { resolveLang, createTranslator } from '../util/i18n.mjs'
 
-export function run(cfg, { flags }) {
+export function run(cfg = {}, { flags = {}, opts = {} } = {}) {
+  const tr = createTranslator(resolveLang({ flagLang: opts?.lang, cfg }))
   const ident = hostIdentity(cfg)
-  if (!ident.root) { log.error('宿主未找到'); return EXIT.FATAL }
+  if (!ident.root) { log.error(tr('host.notFound')); return EXIT.FATAL }
 
   const prof = loadProfile(cfg, null, { autoAdapt: true, saveAdapted: false })
   const out = { version: ident.version, profile: prof.ok ? prof.version : null, adaptedFrom: prof.adaptedFrom || null, profileError: prof.error || null }
@@ -49,11 +51,16 @@ export function run(cfg, { flags }) {
   log.raw(`profile     ${out.profile ? 'loaded ' + out.profile + (out.adaptedFrom ? ' (auto-adapted from ' + out.adaptedFrom + ')' : '') : 'MISSING (' + out.profileError + ')'}`)
   if (out.binary?.shape) {
     log.raw(`shape       ${out.binary.shape}  coverage=${(out.binary.coverage * 100).toFixed(1)}%`)
-    log.raw(`锚点        覆盖=${out.binary.covered}/${out.binary.entries}  已被前趟吃掉=${out.binary.consumed}  漏=${out.binary.missed}`)
+    log.raw(tr('host.anchors', {
+      covered: out.binary.covered,
+      entries: out.binary.entries,
+      consumed: out.binary.consumed,
+      missed: out.binary.missed,
+    }))
     log.raw(`block       ${out.binary.block?.ok ? 'fit ' + out.binary.block.span + 'B' : (out.binary.block?.why || 'none')}`)
     log.raw(`overlap     dropped=${out.binary.overlaps.dropped} clipped=${out.binary.overlaps.clipped}`)
-    log.raw(`knownGone   ${out.binary.knownGoneInTable} 条已记账（不判红）`)
-    if (out.binary.crossLine?.length) log.raw(`跨行锚      ${out.binary.crossLine.length} 条（句级会拍平）`)
+    log.raw(tr('host.knownGone', { count: out.binary.knownGoneInTable }))
+    if (out.binary.crossLine?.length) log.raw(tr('host.crossLine', { count: out.binary.crossLine.length }))
     for (const m of out.binary.misses || []) log.raw(`   miss ${m}`)
     for (const p of out.binary.problems || []) log.raw(`   ⚠ ${p}`)
   }

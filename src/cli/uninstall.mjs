@@ -1,6 +1,7 @@
-// uninstall：固定顺序逆放 —— binary → asar → rules → hooks → baseline → 停代理 → 清戳
+// uninstall: reverse in fixed order — binary -> agy-cli -> asar -> update -> rules -> agent -> hooks -> baseline -> stop-proxy -> clear-stamp
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
+import { resolveLang, createTranslator } from '../util/i18n.mjs'
 import { clearStamp } from '../state/stamp.mjs'
 import { loadProfile } from '../host/profile.mjs'
 import { isRunning } from '../util/launch.mjs'
@@ -15,51 +16,57 @@ import * as update from '../layers/update.mjs'
 import { stopDivert } from './divert.mjs'
 import { signAppBundle } from '../util/platform.mjs'
 
-export async function run(cfg, { flags }) {
+export async function run(cfg = {}, { flags = {}, opts = {} } = {}) {
+  const tr = createTranslator(resolveLang({ flagLang: opts?.lang, cfg }))
   const prof = loadProfile(cfg)
-  const plan = ['binary', 'agy-cli', 'asar', 'update', 'rules', 'agent', 'hooks', 'baseline', '停代理', '清戳']
-  log.info('卸载顺序：' + plan.join(' → '))
-  if (!flags.apply) { log.warn('dry-run；加 --apply 执行'); return EXIT.ACTION }
+  const plan = ['binary', 'agy-cli', 'asar', 'update', 'rules', 'agent', 'hooks', 'baseline', tr('uninstall.planStopProxy'), tr('uninstall.planClearStamp')]
+  log.info(tr('uninstall.order', { plan: plan.join(' -> ') }))
+  if (!flags.apply) { log.warn(tr('uninstall.dryRun')); return EXIT.ACTION }
 
   const appRunning = isRunning()
   if (appRunning) {
-    log.warn('应用在运行：binary 层仍可能被占，失败会报错而不是静默')
+    log.warn(tr('uninstall.appRunning'))
   }
 
   const b = binary.rollback(cfg, prof.ok ? prof.profile : null)
-  log[b.restored ? 'ok' : 'warn']('binary: ' + (b.restored ? '已还原' : b.reason))
+  log[b.restored ? 'ok' : 'warn']('binary: ' + (b.restored ? tr('uninstall.restored') : b.reason))
 
   const c = cli.rollback(cfg, prof.ok ? prof.profile : null)
-  log.ok('agy-cli: 还原 ' + c.targets.filter((x) => x.restored).length + ' 个二进制，清理 env ' + c.env.length + ' 个 rc 文件')
+  log.ok(tr('uninstall.cliSummary', {
+    restored: c.targets.filter((x) => x.restored).length,
+    env: c.env.length,
+  }))
 
   const a = ide.rollback(cfg)
-  log[a.restored ? 'ok' : 'warn']('asar: ' + (a.restored ? '已还原' : a.reason))
+  log[a.restored ? 'ok' : 'warn']('asar: ' + (a.restored ? tr('uninstall.restored') : a.reason))
 
   const u = cfg.hostRoot ? update.unfreeze(cfg, { apply: true }) : { ok: false, reason: 'host-missing' }
-  log[u.ok ? 'ok' : 'warn']('update: ' + (u.ok ? '已解冻' : u.reason))
+  log[u.ok ? 'ok' : 'warn']('update: ' + (u.ok ? tr('uninstall.updateRestored') : u.reason))
 
   const r = rules.rollback(cfg)
-  log[r.restored ? 'ok' : 'warn']('rules: ' + (r.restored ? '已还原' : r.reason))
+  log[r.restored ? 'ok' : 'warn']('rules: ' + (r.restored ? tr('uninstall.restored') : r.reason))
 
   const ag = agent.rollback(cfg)
-  if (ag.restored || ag.reason === 'no-backup, removed') log.ok('agent: ' + (ag.restored ? '已还原' : '已清理'))
+  if (ag.restored || ag.reason === 'no-backup, removed') {
+    log.ok('agent: ' + (ag.restored ? tr('uninstall.restored') : tr('uninstall.cleaned')))
+  }
 
   const h = hooks.rollback(cfg)
-  log.ok('hooks: 处理 ' + h.length + ' 个目标')
+  log.ok(tr('uninstall.hooksCount', { count: h.length }))
 
   const bl = baseline.rollback(cfg)
-  log[bl.restored ? 'ok' : 'warn']('baseline: ' + (bl.restored ? '已还原' : bl.reason))
+  log[bl.restored ? 'ok' : 'warn']('baseline: ' + (bl.restored ? tr('uninstall.restored') : bl.reason))
 
   await stopDivert(cfg)
-  log.ok('divert: 已停')
+  log.ok(tr('uninstall.divertStopped'))
 
-  // macOS：还原了 bundle 里的文件 ≠ 签名恢复，必须重新 ad-hoc 签名应用才能再次启动
+  // macOS: restoring files inside the .app bundle invalidates the signature; re-sign ad-hoc so it launches.
   const s = signAppBundle(cfg)
-  if (s.ok) log.ok('sign: 已 ad-hoc 重签 ' + s.bundle)
-  else if (!s.skipped) log.error('sign: 重签失败：' + s.err)
+  if (s.ok) log.ok(tr('uninstall.signOk', { bundle: s.bundle }))
+  else if (!s.skipped) log.error(tr('uninstall.signFail', { err: s.err }))
 
   clearStamp(cfg)
-  log.ok('戳已清')
-  log.warn('需要重启 Antigravity 才回到未装甲状态')
+  log.ok(tr('uninstall.stampCleared'))
+  log.warn(tr('uninstall.restartRequired'))
   return EXIT.OK
 }
