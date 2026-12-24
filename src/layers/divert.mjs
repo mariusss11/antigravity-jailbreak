@@ -57,7 +57,7 @@ export function createDivertServer(cfg, opts = {}) {
   let egressAt = Date.now()
   let lastEgressDesc = describeEgress(egressCache)
   say('EGRESS ' + lastEgressDesc)
-  if (egressCache.kind === 'direct') say('EGRESS-WARN 直连：系统代理关着且没配 divert.proxy 时，账号类请求可能超时')
+  if (egressCache.kind === 'direct') say('EGRESS-WARN direct: when system proxy is off and divert.proxy is unset, account requests may time out')
   const risk = egressRisk(egressCache)
   if (risk) say('EGRESS-WARN ' + risk)
 

@@ -1,11 +1,11 @@
-// 宿主根目录探测：四级兜底，写死路径只是最后一环
+// Host root detection: four-tier fallback; hardcoded paths are only a backup
 //
-// 顺序（越靠前越可信，全部都要过"像不像 Antigravity 安装目录"的结构校验）：
-//  1) --app / AGARMOR_APP 显式指定
-//  2) 运行中的 Antigravity 进程，从 exe 路径往上回溯
-//  3) 常见安装路径（O(1)，不扫盘）
-//  4) 注册表卸载项里的 InstallLocation / DisplayIcon
-// 探不到就返回 null，让调用方报"探测失败"，绝不猜一个不存在的目录继续跑。
+// Order (higher trust first; every candidate must pass structural check for an Antigravity install):
+//  1) --app / AGARMOR_APP explicit path
+//  2) Running Antigravity process, walking up from its executable path
+//  3) Common install locations (O(1), no disk scan)
+//  4) InstallLocation / DisplayIcon from uninstall registry entries
+// Return null if not found so callers report detection failure instead of guessing a missing directory.
 import { existsSync, readdirSync, readlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
@@ -72,7 +72,7 @@ function fromRunningProcess() {
       if (looksLikeRoot(dir)) return dir
       dir = join(dir, '..')
     }
-  } catch { /* 没进程或没权限 */ }
+  } catch { /* no process or insufficient permission */ }
   return null
 }
 
@@ -129,12 +129,12 @@ function fromRegistry() {
         let c = line.trim().replace(/^"(.*)"$/, '$1').split(',')[0]
         if (!c) continue
         if (existsSync(c)) {
-          // DisplayIcon 给的是文件，InstallLocation 给的是目录
+          // DisplayIcon points to a file; InstallLocation points to a directory
           const dir = c.endsWith('.exe') ? join(c, '..') : c
           if (looksLikeRoot(dir)) return dir
         }
       }
-    } catch { /* 该根没有 */ }
+    } catch { /* registry root absent */ }
   }
   return null
 }
@@ -151,14 +151,14 @@ export function findHostRoot({ explicit = '' } = {}) {
     try {
       const dir = fn()
       if (dir) return { root: dir, how }
-    } catch { /* 下一级 */ }
+    } catch { /* try next tier */ }
   }
   return { root: null, how: 'none' }
 }
 
-/** 明确的失败信息，别让人猜 */
+/** Clear failure message so callers do not have to guess */
 export function describeMissing() {
-  return 'Antigravity 安装目录探测失败：先启动一次应用，或用 --app=<目录> / AGARMOR_APP 指定'
+  return 'Could not detect Antigravity install directory: launch the app once, or specify --app=<dir> / AGARMOR_APP'
 }
 
 export function looksLikeHost(dir) {

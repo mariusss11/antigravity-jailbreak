@@ -1,7 +1,7 @@
-// L1 规则：注入位 + 标记 + 用户覆盖位 + 体积预算
+// L1 rules layer: injection slot + marker + user override + size budget
 //
-// 只写 AGENTS.md（单一来源）。有用户覆盖位就用覆盖位，绝不静默覆盖用户改动。
-// 24 KB/文件是宿主上限，超了拒绝写而不是截断（A9）。
+// Writes AGENTS.md only (single source of truth). Uses the user override when non-empty; never silently overwrites user edits.
+// 24 KB/file is the host limit; reject over-budget content rather than truncating (A9).
 import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWrite, copyAtomic, readText, sha256 } from '../util/fs.mjs'
@@ -12,7 +12,7 @@ export const HEADER = MARKER + '\n'
 export const ruleFile = (cfg) => join(cfg.geminiHome, 'config', 'AGENTS.md')
 export const overridePath = (cfg) => join(cfg.stateDir, 'armor-override.md')
 
-/** 正文来源：用户覆盖位有内容即生效，否则用种子（空文件视为没有覆盖位） */
+/** Content source: non-empty user override wins, otherwise fall back to seed (empty file counts as no override) */
 export function bodyOf(cfg) {
   const ov = overridePath(cfg)
   if (existsSync(ov)) {
@@ -44,12 +44,12 @@ export function install(cfg, { apply = false } = {}) {
   const p = ruleFile(cfg)
   const c = compose(cfg)
   const budget = cfg.rules?.maxBytes ?? 24576
-  if (!c.text.trim()) { log.warn('rules: 正文为空，跳过'); return { written: false, reason: 'empty' } }
-  if (c.bytes > budget) { log.error(`rules: 正文 ${c.bytes}B 超预算 ${budget}B，拒绝写入（先精简）`); return { written: false, reason: 'over-budget', bytes: c.bytes } }
-  log.info(`rules: write ${p}  (${c.bytes}B, 来源 ${c.source})`)
+  if (!c.text.trim()) { log.warn('rules: content is empty, skipping'); return { written: false, reason: 'empty' } }
+  if (c.bytes > budget) { log.error(`rules: content ${c.bytes}B exceeds budget ${budget}B, refusing to write (trim it first)`); return { written: false, reason: 'over-budget', bytes: c.bytes } }
+  log.info(`rules: write ${p}  (${c.bytes}B, source ${c.source})`)
   if (!apply) return { written: false, planned: true, bytes: c.bytes }
   const bak = join(cfg.stateDir, 'backup', 'rules-AGENTS.md')
-  // 只备份用户自己的原件：不覆盖已有备份，也不把我们自己带 MARKER 的装甲副本存成"原件"
+  // Back up only the user's own original: never overwrite an existing backup or save our MARKER-tagged copy as original
   if (existsSync(p) && !existsSync(bak) && !readSafe(p).startsWith(MARKER)) {
     copyAtomic(p, bak)
   }
@@ -61,7 +61,7 @@ export function rollback(cfg) {
   const b = join(cfg.stateDir, 'backup', 'rules-AGENTS.md')
   const p = ruleFile(cfg)
   if (!existsSync(b) || readSafe(b).startsWith(MARKER)) {
-    // 装之前本来就没有这个文件（或旧版曾误把装甲副本存进了备份）→ 删掉，别留装甲残骸
+    // File did not exist before install (or an older build backed up our copy) -> remove it cleanly
     if (existsSync(p)) { rmSync(p, { force: true }); return { restored: false, reason: 'no-backup, removed' } }
     return { restored: false, reason: 'nothing' }
   }
@@ -69,7 +69,7 @@ export function rollback(cfg) {
   return { restored: true }
 }
 
-/** 审计：把规则里出现的外来词包与我们的标记分开报 */
+/** Audit: report foreign rule markers separately from our own marker */
 export function audit(cfg) {
   const p = ruleFile(cfg)
   if (!existsSync(p)) return { exists: false }
