@@ -8,6 +8,7 @@ import { readJson, writeJson, sha256, sha256File } from '../util/fs.mjs'
 import { countOccurrences } from '../util/bytes.mjs'
 import { hostVersion, listProfiles, profilePath } from '../util/paths.mjs'
 import { getOriginal, originalKeyFor } from '../state/backups.mjs'
+import { planEdits } from './anchors.mjs'
 
 export const OWN_MARKER_DEFAULT = '**[ARMOR v3]'
 
@@ -140,8 +141,13 @@ export function shapeGate(cfg, profile, buf) {
   const armored = buf.includes(Buffer.from(marker, 'utf8'))
   const problems = []
 
-  const size = cfg.binaryPath && existsSync(cfg.binaryPath) ? readFileSync(cfg.binaryPath).length : -1
-  const sha = cfg.binaryPath && existsSync(cfg.binaryPath) ? sha256File(cfg.binaryPath) : null
+  const hasBuf = Buffer.isBuffer(buf)
+  const size = hasBuf
+    ? buf.length
+    : (cfg?.binaryPath && existsSync(cfg.binaryPath) ? readFileSync(cfg.binaryPath).length : -1)
+  const sha = hasBuf
+    ? sha256(buf)
+    : (cfg?.binaryPath && existsSync(cfg.binaryPath) ? sha256File(cfg.binaryPath) : null)
 
   // 外来装甲
   const foreign = FOREIGN_MARKERS.filter((m) => m !== marker && buf.includes(Buffer.from(m, 'utf8')))
@@ -183,7 +189,6 @@ export const ALLOWED = {
 
 export const allowed = (shape, action) => (ALLOWED[shape] || []).includes(action)
 
-import { planEdits } from './anchors.mjs'
 function require_plan(buf, profile) {
   try { return planEdits(buf, profile) } catch { return { edits: [], total: 0, accomplished: 0, covered: 0, report: { misses: [] } } }
 }

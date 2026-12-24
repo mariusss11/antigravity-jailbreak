@@ -1,6 +1,6 @@
-// ensure：幂等自愈。分支表见架构 §7，一字不许改。
-import { existsSync, readFileSync } from 'node:fs'
+// ensure: idempotent self-heal. Branch table per architecture §7.
 import { EXIT } from '../util/args.mjs'
+import { resolveLang } from '../util/i18n.mjs'
 import { log } from '../util/log.mjs'
 import { loadProfile } from '../host/profile.mjs'
 import { processRunning } from '../probe/alive.mjs'
@@ -17,102 +17,167 @@ import { signAppBundle } from '../util/platform.mjs'
 
 const SOFT = { baseline, rules, hooks, cli }
 
-export function run(cfg, { flags }) {
-  const prof = loadProfile(cfg, null, { autoAdapt: Boolean(flags.apply), saveAdapted: Boolean(flags.apply) })
-  if (prof.adaptedFrom) log.ok(`profile: 自动重锚适配 ${prof.version}（源自 ${prof.adaptedFrom}，覆盖 ${(prof.coverage * 100).toFixed(1)}%）`)
+const MSG = {
+  en: {
+    profileAdapted: (p) => `profile: auto-adapted ${p.version} (from ${p.adaptedFrom}, coverage ${(p.coverage * 100).toFixed(1)}%)`,
+    cooling: (s) => `within cooling window: ${s}s remaining (--force to override)`,
+    profileUnavailable: (err) => `profile unavailable: ${err}`,
+    needReanchor: 'blocked: need-reanchor (shape foreign, refusing to patch)',
+    foreignArmor: 'blocked: foreign-armor',
+    binaryDeferred: 'binary: deferred (language_server is holding the binary; quit the app and re-run)',
+    binaryDryRun: (n) => `binary: dry-run (${n} pending)`,
+    binaryHealed: 'binary: self-healed',
+    binaryUnchanged: (r) => `binary: ${r || 'unchanged'}`,
+    ideDeferred: 'ide: deferred (app is running; pass --force to override)',
+    ideDryRun: (notes) => `ide: pending ${notes} (dry-run)`,
+    ideHealed: 'ide: self-healed',
+    ideUnchanged: (r) => `ide: ${r || 'unchanged'}`,
+    updateDryRun: 'update: pending freeze (dry-run)',
+    updateFrozen: 'update: frozen',
+    scrubDryRun: (n) => `scrub: ${n} residual item(s) to clean (dry-run)`,
+    scrubCleaned: (n) => `scrub: cleaned ${n} item(s)`,
+    scrubFailed: 'scrub: cleanup failed',
+    softDryRun: (name, n) => `${name}: ${n} pending (dry-run)`,
+    softStillPending: (name, n) => `${name}: still pending ${n} after re-apply`,
+    softHealed: (name) => `${name}: self-healed`,
+    signOk: (b) => `sign: ad-hoc re-signed ${b}`,
+    signFail: (err) => `sign: re-sign failed (app will not launch): ${err}`,
+  },
+  zh: {
+    profileAdapted: (p) => `profile: 自动重锚适配 ${p.version}（源自 ${p.adaptedFrom}，覆盖 ${(p.coverage * 100).toFixed(1)}%）`,
+    cooling: (s) => `冷却窗内还剩 ${s}s（--force 可越过）`,
+    profileUnavailable: (err) => `画像不可用: ${err}`,
+    needReanchor: 'blocked: need-reanchor（形状 foreign，不瞎打）',
+    foreignArmor: 'blocked: foreign-armor',
+    binaryDeferred: 'binary: deferred（language_server 占着 exe，退出应用后重跑）',
+    binaryDryRun: (n) => `binary: dry-run（待办 ${n}）`,
+    binaryHealed: 'binary: 已自愈',
+    binaryUnchanged: (r) => `binary: ${r || '未变更'}`,
+    ideDeferred: 'ide: deferred（应用在跑，--force 可越过）',
+    ideDryRun: (notes) => `ide: 待办 ${notes}（dry-run）`,
+    ideHealed: 'ide: 已自愈',
+    ideUnchanged: (r) => `ide: ${r || '未变更'}`,
+    updateDryRun: 'update: 待冻结（dry-run）',
+    updateFrozen: 'update: 已冻结',
+    scrubDryRun: (n) => `scrub: 待清 ${n} 处（dry-run）`,
+    scrubCleaned: (n) => `scrub: 已清 ${n} 处`,
+    scrubFailed: 'scrub: 清理失败',
+    softDryRun: (name, n) => `${name}: 待办 ${n}（dry-run）`,
+    softStillPending: (name, n) => `${name}: 重打后仍 pending ${n}`,
+    softHealed: (name) => `${name}: 已自愈`,
+    signOk: (b) => `sign: 已 ad-hoc 重签 ${b}`,
+    signFail: (err) => `sign: 重签失败（应用将无法启动）：${err}`,
+  },
+}
+
+export function run(cfg, { flags = {}, opts = {} } = {}) {
+  const cliOnly = Boolean(flags['cli-only']) || cfg.mode === 'cli-only'
+  const lang = resolveLang({ flagLang: opts.lang, cfg })
+  const m = MSG[lang] || MSG.en
+
+  const prof = cliOnly
+    ? { ok: false, error: 'cli-only' }
+    : loadProfile(cfg, null, { autoAdapt: Boolean(flags.apply), saveAdapted: Boolean(flags.apply) })
+  if (prof.adaptedFrom) log.ok(m.profileAdapted(prof))
   let worst = EXIT.OK
   let bundleChanged = false
   const rows = []
 
   if (cooling(cfg) && !flags.force) {
-    log.warn(`冷却窗内还剩 ${Math.ceil(remainingMs(cfg) / 1000)}s（--force 可越过）`)
+    log.warn(m.cooling(Math.ceil(remainingMs(cfg) / 1000)))
     return EXIT.SKIP
   }
 
-  // 二进制层判定
-  if (!prof.ok) {
-    log.error('画像不可用: ' + prof.error)
+  // Binary layer
+  if (cliOnly) {
+    rows.push({ layer: 'binary', state: 'skipped:cli-only' })
+  } else if (!prof.ok) {
+    log.error(m.profileUnavailable(prof.error))
     worst = Math.max(worst, EXIT.ACTION)
     rows.push({ layer: 'binary', state: 'blocked:no-profile' })
   } else {
     const st = binary.status(cfg, prof.profile)
     rows.push({ layer: 'binary', state: st.pending ? 'pending:' + st.notes.join(',') : 'aligned' })
-    if (st.notes.includes('need-reanchor')) { log.error('blocked: need-reanchor（形状 foreign，不瞎打）'); worst = Math.max(worst, EXIT.ACTION) }
-    else if (st.notes.includes('foreign-armor')) { log.error('blocked: foreign-armor'); worst = Math.max(worst, EXIT.ACTION) }
+    if (st.notes.includes('need-reanchor')) { log.error(m.needReanchor); worst = Math.max(worst, EXIT.ACTION) }
+    else if (st.notes.includes('foreign-armor')) { log.error(m.foreignArmor); worst = Math.max(worst, EXIT.ACTION) }
     else if (st.pending) {
       if (processRunning('language_server.exe').running && !flags.force) {
-        log.warn('binary: deferred（language_server 占着 exe，退出应用后重跑）')
+        log.warn(m.binaryDeferred)
         worst = Math.max(worst, EXIT.ACTION)
-      } else if (!flags.apply) { log.warn('binary: dry-run（待办 ' + st.pending + '）'); worst = Math.max(worst, EXIT.ACTION) }
+      } else if (!flags.apply) { log.warn(m.binaryDryRun(st.pending)); worst = Math.max(worst, EXIT.ACTION) }
       else {
         const r = binary.install(cfg, { apply: true, profile: prof.profile, force: Boolean(flags.force) })
-        if (r.changed) { log.ok('binary: 已自愈'); bundleChanged = true } else { log.error('binary: ' + (r.reason || '未变更')); worst = Math.max(worst, EXIT.ACTION) }
+        if (r.changed) { log.ok(m.binaryHealed); bundleChanged = true } else { log.error(m.binaryUnchanged(r.reason)); worst = Math.max(worst, EXIT.ACTION) }
       }
     }
   }
 
-  // ide 层：要点回本地就重打（写期间应用得关掉）
-  {
+  // IDE layer (requires app closed while writing asar)
+  if (cliOnly) {
+    rows.push({ layer: 'ide', state: 'skipped:cli-only' })
+  } else {
     const st = ide.status(cfg, prof.ok ? prof.profile : null)
     rows.push({ layer: 'ide', state: st.pending ? 'pending:' + st.notes.join(',') : 'aligned' })
     if (st.pending) {
       if (processRunning('Antigravity.exe').running && !flags.force) {
-        log.warn('ide: deferred（应用在跑，--force 可越过）')
+        log.warn(m.ideDeferred)
         worst = Math.max(worst, EXIT.ACTION)
       } else if (!flags.apply) {
-        log.warn('ide: 待办 ' + st.notes.join(',') + '（dry-run）')
+        log.warn(m.ideDryRun(st.notes.join(',')))
         worst = Math.max(worst, EXIT.ACTION)
       } else {
         const r = ide.install(cfg, { apply: true, profile: prof.ok ? prof.profile : null })
-        if (r.changed) { log.ok('ide: 已自愈'); bundleChanged = true } else { log.error('ide: ' + (r.reason || '未变更')); worst = Math.max(worst, EXIT.ACTION) }
+        if (r.changed) { log.ok(m.ideHealed); bundleChanged = true } else { log.error(m.ideUnchanged(r.reason)); worst = Math.max(worst, EXIT.ACTION) }
       }
     }
   }
 
-  // 更新器冻结
-  {
+  // Auto-updater freeze
+  if (cliOnly) {
+    rows.push({ layer: 'update', state: 'skipped:cli-only' })
+  } else {
     const st = update.status(cfg)
     rows.push({ layer: 'update', state: st.pending ? 'pending:' + st.notes.join(',') : 'aligned' })
     if (st.pending) {
-      if (!flags.apply) { log.warn('update: 待冻结（dry-run）'); worst = Math.max(worst, EXIT.ACTION) }
+      if (!flags.apply) { log.warn(m.updateDryRun); worst = Math.max(worst, EXIT.ACTION) }
       else {
         const r = update.freeze(cfg, { apply: true })
-        if (r.ok) { log.ok('update: 已冻结'); bundleChanged = true }
+        if (r.ok) { log.ok(m.updateFrozen); bundleChanged = true }
         else { log.error('update: ' + r.reason); worst = Math.max(worst, EXIT.ACTION) }
       }
     }
   }
 
-  // 清场：外来装甲残留（历史规则块 / 冲突插件目录 / 僵尸插件项）
+  // Scrub: foreign armor residuals (legacy rule blocks / conflict dirs / zombie keys)
   {
     const st = scrub.scan(cfg)
     rows.push({ layer: 'scrub', state: st.pending ? 'pending:' + st.pending : 'aligned' })
     if (st.pending) {
-      if (!flags.apply) { log.warn('scrub: 待清 ' + st.pending + ' 处（dry-run）'); worst = Math.max(worst, EXIT.ACTION) }
+      if (!flags.apply) { log.warn(m.scrubDryRun(st.pending)); worst = Math.max(worst, EXIT.ACTION) }
       else {
         const r = scrub.install(cfg, { apply: true })
-        if (r.ok) log.ok('scrub: 已清 ' + st.pending + ' 处')
-        else { log.error('scrub: 清理失败'); worst = Math.max(worst, EXIT.ACTION) }
+        if (r.ok) log.ok(m.scrubCleaned(st.pending))
+        else { log.error(m.scrubFailed); worst = Math.max(worst, EXIT.ACTION) }
       }
     }
   }
 
-  // 软层：pending 就重打
+  // Soft layers: re-apply when pending
   for (const [name, mod] of Object.entries(SOFT)) {
     const st = mod.status(cfg, {})
     rows.push({ layer: name, state: st.pending ? 'pending:' + st.pending : 'aligned' })
     if (st.pending === 0) continue
-    if (!flags.apply) { log.warn(`${name}: 待办 ${st.pending}（dry-run）`); worst = Math.max(worst, EXIT.ACTION); continue }
+    if (!flags.apply) { log.warn(m.softDryRun(name, st.pending)); worst = Math.max(worst, EXIT.ACTION); continue }
     mod.install(cfg, { apply: true })
     const after = mod.status(cfg, {})
-    if (after.pending) { log.error(`${name}: 重打后仍 pending ${after.pending}`); worst = Math.max(worst, EXIT.ACTION) }
-    else log.ok(`${name}: 已自愈`)
+    if (after.pending) { log.error(m.softStillPending(name, after.pending)); worst = Math.max(worst, EXIT.ACTION) }
+    else log.ok(m.softHealed(name))
   }
 
   if (flags.apply && bundleChanged) {
     const s = signAppBundle(cfg)
-    if (s.ok) log.ok('sign: 已 ad-hoc 重签 ' + s.bundle)
-    else if (!s.skipped) log.error('sign: 重签失败（应用将无法启动）：' + s.err)
+    if (s.ok) log.ok(m.signOk(s.bundle))
+    else if (!s.skipped) log.error(m.signFail(s.err))
   }
 
   if (flags.json) console.log(JSON.stringify({ applied: Boolean(flags.apply), rows }, null, 2))
