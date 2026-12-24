@@ -1,0 +1,79 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  static-checks:
+    name: Static Checks (ubuntu-latest / Node 22)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run CI validation script
+        run: node scripts/ci-validate.mjs
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Ensure working tree is clean
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::Working tree is not clean after validation and tests:"
+            git status --porcelain
+            exit 1
+          fi
+
+  powershell-syntax:
+    name: PowerShell Syntax (windows-latest)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Parse PowerShell scripts
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $scripts = @(
+            'install.ps1',
+            'uninstall.ps1',
+            'verify.ps1',
+            'start-proxy.ps1',
+            'scripts/stop-host.ps1',
+            'scripts/build-dist.ps1'
+          )
+          $failed = $false
+          foreach ($rel in $scripts) {
+            $full = Join-Path (Get-Location).Path $rel
+            if (-not (Test-Path -LiteralPath $full)) {
+              Write-Host "::error::Missing PowerShell script: $rel"
+              $failed = $true
+              continue
+            }
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($full, [ref]$tokens, [ref]$errors)
+            if ($errors -and $errors.Count -gt 0) {
+              foreach ($err in $errors) {
+                Write-Host "::error file=$rel,line=$($err.Extent.StartLineNumber),col=$($err.Extent.StartColumnNumber)::$($err.Message)"
+              }
+              $failed = $true
+            } else {
+              Write-Host "OK   $rel"
+            }
+          }
+          if ($failed) {
+            exit 1
+          }

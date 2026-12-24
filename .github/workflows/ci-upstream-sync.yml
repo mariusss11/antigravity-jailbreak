@@ -1,0 +1,144 @@
+name: Upstream Sync Check
+
+on:
+  schedule:
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check-upstream:
+    name: Check upstream changes
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fetch upstream and write summary report
+        shell: bash
+        run: |
+          set -euo pipefail
+          UPSTREAM_URL="https://github.com/Minglink/Antigravity-compat-mode.git"
+          if ! git remote get-url upstream >/dev/null 2>&1; then
+            git remote add upstream "$UPSTREAM_URL"
+          else
+            git remote set-url upstream "$UPSTREAM_URL"
+          fi
+          git fetch --no-tags upstream
+
+          node <<'EOF'
+          import { execFileSync } from 'node:child_process'
+          import { appendFileSync, existsSync, readdirSync, readFileSync } from 'node:fs'
+          import { join } from 'node:path'
+
+          function git(...args) {
+            return execFileSync('git', args, { encoding: 'utf8' }).trim()
+          }
+
+          function tryGit(...args) {
+            try {
+              return git(...args)
+            } catch {
+              return null
+            }
+          }
+
+          function readLocalProfiles() {
+            const dir = join('profiles', 'hosts')
+            const map = new Map()
+            if (!existsSync(dir)) return map
+            for (const entry of readdirSync(dir, { withFileTypes: true })) {
+              if (!entry.isDirectory()) continue
+              const p = join(dir, entry.name, 'profile.json')
+              if (!existsSync(p)) continue
+              try {
+                const json = JSON.parse(readFileSync(p, 'utf8'))
+                map.set(entry.name, json.hostVersion ?? json.version ?? entry.name)
+              } catch {
+                map.set(entry.name, '(invalid JSON)')
+              }
+            }
+            return map
+          }
+
+          function readUpstreamProfiles(ref) {
+            const map = new Map()
+            const listing = tryGit('ls-tree', '-r', '--name-only', ref, 'profiles/hosts')
+            if (!listing) return map
+            for (const line of listing.split(/\r?\n/)) {
+              const m = /^profiles\/hosts\/([^/]+)\/profile\.json$/.exec(line.trim())
+              if (!m) continue
+              const dirName = m[1]
+              const raw = tryGit('show', `${ref}:${line.trim()}`)
+              if (raw === null) {
+                map.set(dirName, '(unreadable)')
+                continue
+              }
+              try {
+                const json = JSON.parse(raw)
+                map.set(dirName, json.hostVersion ?? json.version ?? dirName)
+              } catch {
+                map.set(dirName, '(invalid JSON)')
+              }
+            }
+            return map
+          }
+
+          const ref = 'upstream/main'
+          const aheadRaw = tryGit('log', '--oneline', `HEAD..${ref}`)
+          const commits = aheadRaw ? aheadRaw.split(/\r?\n/).filter(Boolean) : []
+          const localProfiles = readLocalProfiles()
+          const upstreamProfiles = readUpstreamProfiles(ref)
+          const allVersions = Array.from(new Set([...localProfiles.keys(), ...upstreamProfiles.keys()])).sort()
+
+          const lines = [
+            '## Upstream Sync Report',
+            '',
+            `- Upstream: \`https://github.com/Minglink/Antigravity-compat-mode.git\``,
+            `- Compared: \`HEAD\` vs \`${ref}\``,
+            `- Commits ahead in upstream: **${commits.length}**`,
+            '',
+            '### Commits Ahead (`HEAD..upstream/main`)',
+            '',
+          ]
+
+          if (commits.length === 0) {
+            lines.push('No new commits in `upstream/main` ahead of `HEAD`.')
+          } else {
+            lines.push('```text')
+            for (const c of commits.slice(0, 50)) lines.push(c)
+            if (commits.length > 50) lines.push(`... (${commits.length - 50} more)`)
+            lines.push('```')
+          }
+
+          lines.push('', '### Host Profiles Comparison (`profiles/hosts/*`)', '')
+          lines.push('| Profile | Local (`HEAD`) | Upstream (`upstream/main`) | Status |')
+          lines.push('| --- | --- | --- | --- |')
+
+          for (const v of allVersions) {
+            const loc = localProfiles.get(v)
+            const up = upstreamProfiles.get(v)
+            let status = 'same'
+            if (loc === undefined) status = 'upstream-only'
+            else if (up === undefined) status = 'local-only'
+            else if (loc !== up) status = 'version-diff'
+            lines.push(`| \`${v}\` | ${loc ?? '-'} | ${up ?? '-'} | ${status} |`)
+          }
+
+          lines.push('')
+          const report = lines.join('\n')
+          console.log(report)
+          if (process.env.GITHUB_STEP_SUMMARY) {
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + '\n', 'utf8')
+          }
+          EOF
