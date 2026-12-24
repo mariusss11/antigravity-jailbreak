@@ -102,10 +102,31 @@ function stragglers() {
   return [...new Set(out)]
 }
 
-const waitGone = async (pids, ms = 3000) => {
-  for (const pid of pids) { if (alive(pid)) { try { process.kill(pid) } catch {} } }
+/** Verify a running divert process command line belongs to this installation ROOT. */
+export function isOwnerForRoot(ownerCmd, root = ROOT, { isWin = process.platform === 'win32' } = {}) {
+  const cmd = String(ownerCmd || '')
+  const r = String(root || '').replace(/[\\/]+$/, '')
+  if (!cmd || !r) return false
+  if (!/agarmor/i.test(cmd) || !/\bdivert\b/i.test(cmd)) return false
+  if (isWin) {
+    const normRoot = r.toLowerCase().replace(/\\/g, '/')
+    const normCmd = cmd.toLowerCase().replace(/\\/g, '/')
+    return normCmd.includes(normRoot)
+  }
+  return cmd.includes(r)
+}
+
+export const waitGone = async (pids, ms = 3000, killWaitMs = 1000) => {
+  for (const pid of pids) { if (alive(pid)) { try { process.kill(pid, 'SIGTERM') } catch {} } }
   const until = Date.now() + ms
   while (Date.now() < until && pids.some(alive)) await new Promise((r) => setTimeout(r, 100))
+  const remaining = pids.filter(alive)
+  if (remaining.length) {
+    for (const pid of remaining) { try { process.kill(pid, 'SIGKILL') } catch {} }
+    const killUntil = Date.now() + killWaitMs
+    while (Date.now() < killUntil && remaining.some(alive)) await new Promise((r) => setTimeout(r, 100))
+  }
+  return pids.filter(alive)
 }
 
 /** 停代理（供 stop / uninstall 共用）：pid 文件里的那份 + 本目录遗留的孤儿 + 看门狗 */
@@ -113,10 +134,17 @@ export async function stopDivert(cfg) {
   const pid = readPid(cfg)
   const wd = readWdPid(cfg)
   const all = [...new Set([pid, wd, ...stragglers()])].filter(alive)
-  rmSync(pidFile(cfg), { force: true })
-  rmSync(wdPidFile(cfg), { force: true })
-  if (!all.length) return false
-  await waitGone(all)
+  if (!all.length) {
+    rmSync(pidFile(cfg), { force: true })
+    rmSync(wdPidFile(cfg), { force: true })
+    return false
+  }
+  const stillAlive = await waitGone(all)
+  if (!pid || !stillAlive.includes(pid)) rmSync(pidFile(cfg), { force: true })
+  if (!wd || !stillAlive.includes(wd)) rmSync(wdPidFile(cfg), { force: true })
+  if (stillAlive.length) {
+    log.warn('divert stop: process(es) still alive after SIGKILL: ' + stillAlive.join(', '))
+  }
   return true
 }
 
@@ -171,7 +199,7 @@ export async function run(cfg, { flags, opts, rest }) {
         } catch { return '' }
       })()
       const mine = ((IS_MAC || IS_LINUX) ? Boolean(portPid || pid) : Boolean(pid && samePort)) && alive((IS_MAC || IS_LINUX) ? (portPid || pid) : pid)
-        && owner.includes('agarmor') && owner.includes('divert')
+        && isOwnerForRoot(owner, ROOT)
       if (http.ok && mine) {
         if (flags.watchdog) ensureWatchdog(cfg)
         log.ok('divert 已在运行 :' + port + '（无需重复启动）')

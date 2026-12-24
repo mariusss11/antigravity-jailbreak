@@ -1,9 +1,9 @@
 // uninstall：固定顺序逆放 —— binary → asar → rules → hooks → baseline → 停代理 → 清戳
 import { EXIT } from '../util/args.mjs'
 import { log } from '../util/log.mjs'
-import { clearStamp, readStamp } from '../state/stamp.mjs'
+import { clearStamp } from '../state/stamp.mjs'
 import { loadProfile } from '../host/profile.mjs'
-import { isRunning, launchApp } from '../util/launch.mjs'
+import { isRunning } from '../util/launch.mjs'
 import * as baseline from '../layers/baseline.mjs'
 import * as rules from '../layers/rules.mjs'
 import * as agent from '../layers/agent.mjs'
@@ -16,7 +16,7 @@ import { stopDivert } from './divert.mjs'
 import { signAppBundle } from '../util/platform.mjs'
 
 export async function run(cfg, { flags }) {
-  const prof = await loadProfile(cfg)
+  const prof = loadProfile(cfg)
   const plan = ['binary', 'agy-cli', 'asar', 'update', 'rules', 'agent', 'hooks', 'baseline', '停代理', '清戳']
   log.info('卸载顺序：' + plan.join(' → '))
   if (!flags.apply) { log.warn('dry-run；加 --apply 执行'); return EXIT.ACTION }

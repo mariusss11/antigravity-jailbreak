@@ -248,8 +248,10 @@ export async function probeAndPipeForward(urlStr, method, headers, body, res, {
       upstream = up
       // 上游非 200：直接透传，重试没有意义
       if (up.statusCode !== 200) {
+        clearTimeout(timer)
+        try { req.setTimeout(0) } catch {}
         if (!res.headersSent) res.writeHead(up.statusCode, respHeaders(up.headers))
-        up.pipe(res)
+        safePipe(up, res)
         up.on('end', () => finish(resolve, { ok: true, status: up.statusCode }))
         up.on('error', (e) => { finish(reject, e); try { res.destroy() } catch {} })
         return

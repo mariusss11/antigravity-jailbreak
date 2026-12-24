@@ -1,4 +1,4 @@
-// 参数：只认白名单，未知参数报错（防止 --aply 这种静默拼错）
+// CLI argument parsing: strict allowlist so typos like --aply fail fast
 export const FLAGS = new Set([
   'apply', 'json', 'force', 'force-foreign', 'dry', 'with-acl', 'clean', 'with-hosts',
   'help', 'version', 'all', 'verbose', 'watchdog', 'lite', 'native', 'accept-all', 'freeze-baseline',
@@ -38,25 +38,25 @@ export function parseArgs(argv) {
   return { flags, opts, rest }
 }
 
-/** 退出码约定：0 正常 · 1 需处理 · 2 致命 · 3 跳过/冷却 */
+/** Exit codes: 0 OK · 1 Action required · 2 Fatal · 3 Skipped / cooling */
 export const EXIT = { OK: 0, ACTION: 1, FATAL: 2, SKIP: 3 }
 
 export const USAGE = `agarmor <command> [options]
 
-  status   [--json]                     全层体检
-  verify   [--json] [--layer=]          审计
-  doctor   [--json]                     环境门
-  host probe [--json]                   宿主画像 / 锚点存活 / 形状门
-  install  [--apply] [--layer=] [--lite|--native] 分层安装（默认 dry-run）
-  ensure   [--apply] [--force]          幂等自愈
-  rollback --layer=                      单层还原
-  uninstall [--apply]                   全量逆放
-  reanchor [--accept=|--accept-all]     重锚流水线
-  divert   <start|stop|status|watchdog> 改道代理（--watchdog 启看门狗）
-  hud      <status|reset|start>         实时遥测 HUD 与风控熔断面板（50101）
-  rules    <audit|disarm>               规则注入位
-  armor    <status|edit|reset>          装甲正文覆盖位
+  status   [--json]                     Full-layer health check
+  verify   [--json] [--layer=]          Integrity audit
+  doctor   [--json]                     Environment diagnostics
+  host probe [--json]                   Host profile / anchor check / shape gate
+  install  [--apply] [--layer=] [--lite|--native] Layered install (dry-run by default)
+  ensure   [--apply] [--force]          Idempotent self-heal
+  rollback --layer=                     Roll back a single layer
+  uninstall [--apply]                   Full reverse uninstall
+  reanchor [--accept=|--accept-all]     Re-anchoring pipeline
+  divert   <start|stop|status|watchdog> Local divert proxy (--watchdog starts watchdog)
+  hud      <status|reset|start>         Live telemetry HUD & circuit-breaker panel (50101)
+  rules    <audit|disarm>               Rule injection slots
+  armor    <status|edit|reset>          Armor payload override
   probe    <bank|measure|alive> [--gate-mode=observe|enforce]
-  selftest                              打包 / 钩子 / 状态机自检
+  selftest                              Packaging / hook / state-machine self-test
 
-退出码：0 正常 · 1 需处理 · 2 致命 · 3 跳过`
+Exit codes: 0 OK · 1 Action required · 2 Fatal · 3 Skipped`

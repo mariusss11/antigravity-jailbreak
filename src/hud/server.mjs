@@ -1,9 +1,9 @@
-// 本机实时遥测 HUD（零外部依赖，纯原生 Node http + 离线 HTML/CSS/JS）
+// Local live telemetry HUD (zero external dependencies, native Node http + offline HTML/CSS/JS)
 import { createServer } from 'node:http'
 
 export function renderHudHtml({ statsUrl = '/__agarmor_stats', resetUrl = '/__agarmor_shield_reset' } = {}) {
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -39,8 +39,8 @@ export function renderHudHtml({ statsUrl = '/__agarmor_stats', resetUrl = '/__ag
 <div class="wrap">
   <header>
     <div>
-      <h1>AGARMOR // LIVE TELEMETRY HUD <span class="sub" style="font-weight:400">· 无限N代 · <a href="https://openorigin.link/" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:none">O站 openorigin.link</a></span></h1>
-      <div class="sub" id="meta">连接中...</div>
+      <h1>AGARMOR // LIVE TELEMETRY HUD <span class="sub" style="font-weight:400">· 无限N代 · <a href="https://openorigin.link/" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:none">openorigin.link</a></span></h1>
+      <div class="sub" id="meta">Connecting...</div>
     </div>
     <div style="display:flex;align-items:center;gap:10px;">
       <span id="shield" class="pill armed">SHIELD ARMED</span>
@@ -63,7 +63,7 @@ export function renderHudHtml({ statsUrl = '/__agarmor_stats', resetUrl = '/__ag
     <thead>
       <tr><th>Time</th><th>Model</th><th>Frame</th><th>Lane</th><th>Status</th><th>Verdict</th><th>Latency</th><th>Tries</th></tr>
     </thead>
-    <tbody id="rows"><tr><td colspan="8" style="color:var(--muted)">暂无请求记录</td></tr></tbody>
+    <tbody id="rows"><tr><td colspan="8" style="color:var(--muted)">No requests recorded yet</td></tr></tbody>
   </table>
 </div>
 <script>
@@ -99,9 +99,9 @@ async function refresh() {
     $('rows').innerHTML = evs.length ? evs.map((e) => {
       const t = new Date(e.at).toTimeString().slice(0, 8);
       return '<tr><td>' + t + '</td><td>' + esc(e.model) + '</td><td>' + esc(e.frame) + '</td><td>' + esc(e.lane) + '</td><td>' + esc(e.status) + '</td><td class="v-' + esc(e.verdict) + '">' + esc(e.verdict) + '</td><td>' + esc(e.ms) + 'ms</td><td>' + esc(e.attempts) + '</td></tr>';
-    }).join('') : '<tr><td colspan="8" style="color:var(--muted)">暂无请求记录</td></tr>';
+    }).join('') : '<tr><td colspan="8" style="color:var(--muted)">No requests recorded yet</td></tr>';
   } catch (e) {
-    $('meta').textContent = '无法连接本地 divert 代理：' + (e && e.message || e);
+    $('meta').textContent = 'Unable to connect to local divert proxy: ' + (e && e.message || e);
   }
 }
 $('resetBtn').onclick = async () => { try { await fetch(RESET, { method: 'POST' }); refresh(); } catch {} };
@@ -112,7 +112,7 @@ setInterval(refresh, 2000);
 </html>`
 }
 
-/** 独立 HUD 服务：监听 127.0.0.1:<hudPort>，把 stats/reset 转发给本机 divert 代理 */
+/** Standalone HUD server listening on 127.0.0.1:<hudPort>, forwarding stats/reset to local divert proxy */
 export function createHudServer({ divertPort = 50100 } = {}) {
   const base = `http://127.0.0.1:${Number(divertPort) || 50100}`
   const html = renderHudHtml({ statsUrl: '/api/stats', resetUrl: '/api/shield/reset' })

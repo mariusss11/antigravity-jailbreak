@@ -26,7 +26,7 @@ async function main(argv) {
   let releaseLock = null
   if (MUTATING.has(cmd)) {
     const got = acquire(cfg, cmd)
-    if (!got.ok) { log.error(`另一个 agarmor 正在跑 (pid ${got.holder?.pid})`); return EXIT.FATAL }
+    if (!got.ok) { log.error(`Another agarmor instance is already running (pid ${got.holder?.pid})`); return EXIT.FATAL }
     releaseLock = () => release(cfg)
   }
 
@@ -60,7 +60,7 @@ async function main(argv) {
       case 'badge': return (await import('../src/cli/badge.mjs')).run(cfg, { flags, opts, rest })
       case 'hud': return (await import('../src/cli/hud.mjs')).run(cfg, { flags, opts, rest })
       default:
-        log.error('未知命令: ' + cmd); log.raw(USAGE); return EXIT.FATAL
+        log.error('Unknown command: ' + cmd); log.raw(USAGE); return EXIT.FATAL
     }
   } finally { if (releaseLock) releaseLock() }
 }

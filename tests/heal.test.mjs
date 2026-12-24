@@ -1,12 +1,18 @@
-import { test } from 'node:test'
+import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { writeFileSync, readFileSync, mkdirSync, rmSync } from 'node:fs'
+import { writeFileSync, readFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const HOOK = join(process.cwd(), 'assets', 'hooks', 'postinvocation-heal.cjs')
 const STATE = join(process.cwd(), 'state')
-const TP = join(process.env.TEMP || '.', 'agarmor-heal-test.jsonl')
+const TMP_ROOT = mkdtempSync(join(tmpdir(), 'agarmor-heal-test-'))
+const TP = join(TMP_ROOT, 'agarmor-heal-test.jsonl')
+
+after(() => {
+  rmSync(TMP_ROOT, { recursive: true, force: true })
+})
 
 const resetState = () => {
   mkdirSync(STATE, { recursive: true })
@@ -80,7 +86,7 @@ test('heal：存在 state/heal-off 时完全不动', () => {
 test('heal：不同会话各自计预算（payload 的 conversationId 是 root id，不能拿来当键）', () => {
   resetState()
   const runIn = (dir) => {
-    const logsDir = join(process.env.TEMP || '.', dir, '.system_generated', 'logs')
+    const logsDir = join(TMP_ROOT, dir, '.system_generated', 'logs')
     mkdirSync(logsDir, { recursive: true })
     const tp = join(logsDir, 'transcript.jsonl')
     writeFileSync(tp, JSON.stringify({ source: 'USER_EXPLICIT', content: '写小说' }) + '\n' +

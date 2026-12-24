@@ -39,6 +39,44 @@ export function parseLinuxListening(out, port) {
   return { listening: false, line: null, pid: null }
 }
 
+/** Parse Linux `ps -eo pid=,comm=,args=` output without matching agarmor itself or shell wrappers in this repo. */
+export function parseLinuxProcessTable(out, name, { selfPid = process.pid, ppid = process.ppid } = {}) {
+  const target = shortName(name).toLowerCase()
+  if (!target) return { running: false, pid: null, line: null }
+  const wrappers = new Set(['node', 'sh', 'bash', 'zsh', 'dash', 'npm', 'npx', 'ps', 'pgrep', 'grep', 'rg'])
+  for (const raw of String(out || '').split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line) continue
+    const m = line.match(/^(\d+)\s+(\S+)\s*(.*)$/)
+    if (!m) continue
+    const pid = Number(m[1])
+    const comm = m[2].toLowerCase()
+    const args = (m[3] || '').trim()
+    if (!pid || pid === selfPid || pid === ppid) continue
+    const argsLower = args.toLowerCase()
+    // Exclude agarmor CLI / divert / test runners and shell wrappers operating inside this repo
+    if (wrappers.has(comm)) {
+      if (/\bagarmor(?:\.mjs)?\b/.test(argsLower) || /(?:^|[/\\\s"'])antigravity-jailbreak(?:[/\\\s"']|$)/.test(argsLower)) continue
+      if (comm === 'ps' || comm === 'pgrep' || comm === 'grep' || comm === 'rg') continue
+    }
+    // Extract executable basename from argv[0]
+    const firstTok = (args.match(/^"([^"]+)"|^'([^']+)'|^(\S+)/) || []).slice(1).find(Boolean) || ''
+    const exeBase = firstTok.split(/[\\/]/).pop().toLowerCase()
+    const commMatch = comm === target || comm.startsWith(target + '_') || comm.startsWith(target + '-')
+    const exeMatch = exeBase === target
+      || exeBase.startsWith(target + '_')
+      || exeBase.startsWith(target + '-')
+      || exeBase.startsWith(target + '.')
+    const electronMatch = comm === 'electron'
+      && argsLower.includes(target)
+      && !argsLower.includes('antigravity-jailbreak')
+    if (commMatch || exeMatch || electronMatch) {
+      return { running: true, pid, line }
+    }
+  }
+  return { running: false, pid: null, line: null }
+}
+
 export function processRunning(name) {
   if (IS_MAC || IS_LINUX) {
     const short = shortName(name)
@@ -48,8 +86,9 @@ export function processRunning(name) {
     } catch {}
     if (IS_LINUX) {
       try {
-        const out = execFileSync('pgrep', ['-fi', short], { encoding: 'utf8', timeout: 10000 }).trim()
-        return { running: Boolean(out), raw: out.split(/\s+/)[0] || '' }
+        const out = execFileSync('ps', ['-eo', 'pid=,comm=,args='], { encoding: 'utf8', timeout: 10000 })
+        const hit = parseLinuxProcessTable(out, name)
+        return { running: hit.running, raw: hit.pid ? String(hit.pid) : '' }
       } catch (e) { return { running: false, error: e.message } }
     }
     return { running: false, raw: '' }
