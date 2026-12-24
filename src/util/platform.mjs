@@ -1,5 +1,5 @@
-// 平台抽象（macOS 移植）：上游只支持 Windows，这里把平台差异收敛到一处。
-// Windows 行为保持原样；darwin 分支只在 process.platform==='darwin' 时生效。
+// Platform abstraction (macOS/Linux port): upstream supported Windows only; consolidate platform differences here.
+// Windows behavior stays unchanged; darwin/linux branches run only on their respective process.platform.
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -11,16 +11,16 @@ export const IS_LINUX = process.platform === 'linux'
 export const IS_POSIX = !IS_WIN
 export const HOME = homedir()
 
-/** 'Antigravity.exe' -> 'Antigravity'（macOS 进程名没有 .exe 后缀） */
+/** 'Antigravity.exe' -> 'Antigravity' (macOS/Linux process names omit .exe) */
 export const shortName = (name) => String(name || '').replace(/\.exe$/i, '')
 
-/** 从 Contents 目录推出 .app bundle 路径（非 mac 或非 bundle 时原样返回） */
+/** Derive .app bundle path from Contents directory (returned unchanged on non-mac or non-bundle paths) */
 export function appBundleOf(hostRoot) {
   if (!hostRoot) return hostRoot
   return basename(hostRoot) === 'Contents' ? dirname(hostRoot) : hostRoot
 }
 
-/** 单个 Mach-O 文件 ad-hoc 签名（arm64 上未签名/签名失效的可执行文件会被内核直接杀）。 */
+/** Ad-hoc sign a single Mach-O file (on arm64, unsigned or invalidated executables are killed by the kernel). */
 export function adhocSignFile(file) {
   if (!IS_MAC || !file) return { ok: false, skipped: true }
   try {
@@ -32,14 +32,14 @@ export function adhocSignFile(file) {
 }
 
 /**
- * 改过 app.asar / language_server / app-update.yml 之后，bundle 的代码签名整体失效，
- * 不重签应用根本起不来——这一步在 Windows 上不存在，macOS 上是硬前置。
- * 只对真实 .app bundle 生效；单测里的临时目录（hostRoot 不是 Contents/Pods）直接跳过。
+ * Modifying app.asar / language_server / app-update.yml invalidates the bundle code signature;
+ * without re-signing, the app will not launch on macOS (this step is unnecessary on Windows).
+ * Applies only to real .app bundles; skips temp dirs used in unit tests.
  *
- * 注意顺序：language_server 是 Resources/bin 下的独立 Mach-O，`codesign --deep` 只把它当
- * 资源封进 CodeResources、不会给它自己的签名——文件里还留着 Google 的旧签名但内容已改，
- * AMFI 在 Electron spawn 它时直接 SIGKILL（Startup failed: Language server exited ... signal=SIGKILL）。
- * 所以必须先给它单独 ad-hoc 签名，再 --deep 签 bundle 把新签名封进去。
+ * Order matters: language_server is a standalone Mach-O under Resources/bin, and `codesign --deep`
+ * treats it as a resource inside CodeResources without replacing its own signature — leaving Google's
+ * old signature on modified bytes causes AMFI to SIGKILL it on spawn.
+ * Always ad-hoc sign language_server individually first, then run `codesign --deep` on the bundle.
  */
 export function signAppBundle(cfg) {
   if (!IS_MAC || !cfg?.hostRoot) return { ok: false, skipped: true }
@@ -48,7 +48,7 @@ export function signAppBundle(cfg) {
   if (!existsSync(join(bundle, 'Contents', 'MacOS'))) return { ok: false, skipped: true }
   if (cfg.binaryPath && existsSync(cfg.binaryPath)) {
     const ls = adhocSignFile(cfg.binaryPath)
-    if (!ls.ok) return { ok: false, bundle, err: 'language_server 单独签名失败：' + ls.err }
+    if (!ls.ok) return { ok: false, bundle, err: 'failed to sign language_server: ' + ls.err }
   }
   try {
     execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundle], { stdio: 'ignore', timeout: 300000 })
