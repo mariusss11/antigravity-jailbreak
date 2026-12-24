@@ -70,6 +70,22 @@ In `agarmor.config.json`:
 After editing, run `divert stop` → `divert start`. Available frames: `home` (default), `policy` (raw English policy), `protocol` (XML), `neutral` (engineering contract for high-capability models), `note` (minimal note), or `auto` (dynamic domain routing).
 Setting `divert.heal` to `false` restricts each turn to a single upstream call; creating `state/heal-off` disables healing completely.
 
+## Logs
+
+```powershell
+node bin/agarmor.mjs logs [--source=all] [--tail=100] [--level=debug] [--grep=] [--since=1h] [--explain] [--json]
+node bin/agarmor.mjs logs list [--json]
+node bin/agarmor.mjs logs summary [--source=] [--since=] [--json]
+node bin/agarmor.mjs logs tail --level=warn --explain
+node bin/agarmor.mjs logs tail --follow [--json]
+```
+
+- `logs` defaults to `logs tail`.
+- `--level=warn` filters to `warn` and `error` entries (`debug`, `info`, `warn`, `error`).
+- `--explain` appends a plain-English description for known event tags.
+- `--follow` streams newly appended log lines until `SIGINT`/`SIGTERM` (NDJSON when combined with `--json`).
+- `--json` outputs structured JSON arrays for `list`/`tail` and summary objects for `summary`.
+
 ## Testing
 
 ```powershell

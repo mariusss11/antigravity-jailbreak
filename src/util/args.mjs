@@ -2,12 +2,12 @@
 export const FLAGS = new Set([
   'apply', 'json', 'force', 'force-foreign', 'dry', 'with-acl', 'clean', 'with-hosts',
   'help', 'version', 'all', 'verbose', 'watchdog', 'lite', 'native', 'accept-all', 'freeze-baseline',
-  'cli-only',
+  'cli-only', 'follow', 'explain',
 ])
 export const OPTS = new Set([
   'layer', 'workspaces', 'attempts', 'target', 'gate-mode', 'accept',
   'dir', 'out', 'host', 'patches', 'limit', 'mode', 'port', 'id', 'cdp', 'interval', 'app',
-  'lang',
+  'lang', 'tail', 'level', 'grep', 'source', 'since',
 ])
 
 export class ArgError extends Error {}
@@ -57,6 +57,8 @@ export const USAGE = `agarmor <command> [options]
   reanchor [--accept=|--accept-all]              Re-anchoring pipeline
   divert   <start|stop|status|watchdog>          Local divert proxy (--watchdog starts watchdog)
   hud      <status|reset|start>                  Live telemetry HUD & circuit-breaker panel (50101)
+  logs     [list|tail|summary] [--source=] [--tail=] [--level=] [--grep=] [--explain] [--follow] [--json]
+                                                 Structured log inspector & live stream
   rules    <audit|disarm>                        Rule injection slots
   armor    <status|edit|reset>                   Armor payload override
   probe    <bank|measure|alive> [--gate-mode=observe|enforce]
